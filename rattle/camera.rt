@@ -1,0 +1,87 @@
+// Y-up metres throughout the generator. Only the drawing host uses plan order.
+pub type Point = [f64; 3];
+#[derive(Clone, Copy)]
+pub struct Camera {
+    pub pos: Point,
+    pub yaw: f64,
+    pub pitch: f64,
+    pub vfov: f64,
+}
+pub fn sight(pos: Point, look: Point, vfov: f64) -> Camera {
+    let dx = look[0] - pos[0];
+    let dz = look[2] - pos[2];
+    let run = (dx * dx + dz * dz).sqrt();
+    assert!(run > 0.0 && pos[1] > 0.0 && vfov > 0.0 && vfov < 179.0);
+    Camera {
+        pos,
+        yaw: dx.atan2(-dz).to_degrees(),
+        pitch: (look[1] - pos[1]).atan2(run).to_degrees(),
+        vfov,
+    }
+}
+pub fn orbit(center: Point, distance: f64, yaw: f64, tilt: f64, vfov: f64) -> Camera {
+    assert!(distance > 0.0);
+    let a = yaw.to_radians();
+    let b = tilt.to_radians();
+    sight(
+        [
+            center[0] + distance * a.sin() * b.cos(),
+            (center[1] + distance * b.sin()).max(0.13),
+            center[2] + distance * a.cos() * b.cos(),
+        ],
+        center,
+        vfov,
+    )
+}
+impl Camera {
+    pub fn json(self) -> String {
+        let [x, eye, z] = self.pos;
+        format!(
+            r#"{{"x":{},"eye":{},"z":{},"yaw":{},"pitch":{},"vfov":{}}}"#,
+            x, eye, z, self.yaw, self.pitch, self.vfov
+        )
+    }
+    // Normalized by focal length. The third channel is signed depth.
+    pub fn local(self, p: Point) -> Point {
+        let x = p[0] - self.pos[0];
+        let y = p[1] - self.pos[1];
+        let z = p[2] - self.pos[2];
+        let a = self.yaw.to_radians();
+        let b = self.pitch.to_radians();
+        let run = x * a.sin() - z * a.cos();
+        [
+            x * a.cos() + z * a.sin(),
+            run * b.sin() - y * b.cos(),
+            run * b.cos() + y * b.sin(),
+        ]
+    }
+    pub fn project(self, p: Point, w: f64, h: f64) -> Option<[f64; 2]> {
+        let [x, y, d] = self.local(p);
+        if d < 0.01 {
+            return None;
+        }
+        let scale = h / (2.0 * (self.vfov.to_radians() * 0.5).tan() * d);
+        Some([w / 2.0 + x * scale, h / 2.0 + y * scale])
+    }
+    pub fn ground(self, x: f64, y: f64, w: f64, h: f64, height: f64) -> Option<Point> {
+        let f = h / (2.0 * (self.vfov.to_radians() * 0.5).tan());
+        let a = self.yaw.to_radians();
+        let b = self.pitch.to_radians();
+        let slope = (y - h * 0.5) / f;
+        let delta = slope * b.cos() - b.sin();
+        if delta.abs() < 1e-12 {
+            return None;
+        }
+        let d = (self.pos[1] - height) / delta;
+        if d < 0.01 {
+            return None;
+        }
+        let side = (x - w * 0.5) * d / f;
+        let run = d * (b.cos() + slope * b.sin());
+        Some([
+            self.pos[0] + side * a.cos() + run * a.sin(),
+            height,
+            self.pos[2] + side * a.sin() - run * a.cos(),
+        ])
+    }
+}

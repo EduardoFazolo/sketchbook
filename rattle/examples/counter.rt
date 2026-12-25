@@ -1,0 +1,44 @@
+// Two posed guards and one exposure sheet. The same timings move both bodies.
+use mannequin::{pose, Chain, Spec, R};
+fn main() {
+    let guard = mannequin::ground(pose(Spec {
+        at: Some([-0.44, 0.91, 0.]),
+        la: Chain::Bend([0.9, -0.55, 0.], [0.2, 1., 0.3]),
+        ra: Chain::Bend([0.4, -0.7, 0.], [0.25, 1., -0.25]),
+        ll: Chain::To([-0.16, 0.09, -0.16], [1., 0., 0.]),
+        rl: Chain::To([-0.72, 0.09, 0.16], [1., 0., 0.]),
+        ..Spec::default()
+    }));
+    let opponent = mannequin::recast(guard, [0.44, guard.p[0][1], 0.], 180., 0., 1., 1.);
+    let keys = motion::ImpactKeys {
+        fps: 24,
+        lead: 10,
+        attack: 4,
+        stop: 1,
+        crush: 2,
+        release: 7,
+        peak: 5,
+        settle: 13,
+        end: 15,
+        spacing: 2.,
+        approach: None,
+    };
+    let frames: Vec<_> = (0..=motion::exposure(&keys).last)
+        .map(|f| mechanics::body_shot(guard, opponent, R, &keys, f).to_vec())
+        .collect();
+    let cameras = timeline::follow(
+        &frames,
+        &[[0., 16., 10., 2.3], [26., 32., 10., 2.3]],
+        16. / 9.,
+    );
+    println!(
+        "{}",
+        timeline::clip(
+            "Counter",
+            keys.fps,
+            &frames,
+            &cameras,
+            &[0, 6, 9, 10, 13, 16, 26]
+        )
+    );
+}

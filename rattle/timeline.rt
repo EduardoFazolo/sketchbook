@@ -1,0 +1,232 @@
+use crate::camera::{orbit, Camera};
+use crate::mannequin::{between, Body};
+use crate::quote;
+pub type Cast = Vec<Body>;
+pub type Keys = Vec<(i32, Cast)>;
+
+// A flat numeric wire format keeps long pencil tests inside the reply budget.
+// Inputs and outputs use the same joint order. One record per actor per key.
+pub fn unpack(row: &[f64]) -> Body {
+    assert_eq!(row.len(), 102);
+    let vec = |i: usize| [row[i * 3], row[i * 3 + 1], row[i * 3 + 2]];
+    let mut p = [[0.0; 3]; 25];
+    for i in 0..25 {
+        p[i] = vec(i);
+    }
+    assert!(row[96] > 0.0 && row[97] > 0.0);
+    Body {
+        p,
+        up: vec(25),
+        right: vec(26),
+        front: vec(27),
+        hip_right: vec(28),
+        look: vec(29),
+        head_right: vec(30),
+        head_up: vec(31),
+        scale: row[96],
+        build: row[97],
+        errors: [row[98], row[99], row[100], row[101]],
+    }
+}
+pub fn pack(b: Body) -> Vec<f64> {
+    let mut v = Vec::with_capacity(102);
+    for p in b.p {
+        v.extend_from_slice(&p);
+    }
+    for p in [
+        b.up,
+        b.right,
+        b.front,
+        b.hip_right,
+        b.look,
+        b.head_right,
+        b.head_up,
+    ] {
+        v.extend_from_slice(&p);
+    }
+    v.push(b.scale);
+    v.push(b.build);
+    v.extend_from_slice(&b.errors);
+    v
+}
+pub fn input_keys() -> Keys {
+    let mut raw = String::new();
+    std::io::stdin().read_line(&mut raw).unwrap();
+    let s = raw.trim();
+    assert!(s.starts_with('[') && s.ends_with(']'));
+    let v: Vec<f64> = s[1..s.len() - 1]
+        .split(',')
+        .map(|t| t.trim().parse::<f64>().unwrap())
+        .collect();
+    let n = v[0] as usize;
+    assert!(n > 0 && n <= 16 && n as f64 == v[0]);
+    let stride = 1 + 102 * n;
+    assert!((v.len() - 1) % stride == 0);
+    let mut keys = Vec::new();
+    for k in v[1..].chunks(stride) {
+        let frame = k[0] as i32;
+        assert!(frame as f64 == k[0]);
+        keys.push((frame, k[1..].chunks(102).map(unpack).collect()));
+    }
+    validate(&keys);
+    keys
+}
+pub fn validate(keys: &Keys) {
+    assert!(!keys.is_empty() && !keys[0].1.is_empty());
+    let mut last = -1;
+    for (frame, bodies) in keys {
+        assert!(*frame > last && bodies.len() == keys[0].1.len());
+        last = *frame;
+    }
+}
+pub fn sample(keys: &Keys, frame: f64, ease: fn(f64, i32, i32) -> f64) -> Cast {
+    assert!(frame.is_finite());
+    for i in 0..keys.len() {
+        let (hi, b) = &keys[i];
+        if frame > *hi as f64 {
+            continue;
+        }
+        if i == 0 || frame == *hi as f64 {
+            return b.clone();
+        }
+        let (lo, a) = &keys[i - 1];
+        let t = ease((frame - *lo as f64) / (*hi - *lo) as f64, *lo, *hi);
+        assert!(t.is_finite());
+        return a.iter().zip(b).map(|(u, v)| between(*u, *v, t)).collect();
+    }
+    keys.last().unwrap().1.clone()
+}
+pub fn ease(t: f64, _from: i32, _to: i32) -> f64 {
+    crate::mannequin::settle(t)
+}
+pub fn animate(keys: &Keys, timing: fn(f64, i32, i32) -> f64) -> Vec<Cast> {
+    validate(keys);
+    let last = keys.last().unwrap().0;
+    assert!(last < 100000);
+    (0..=last).map(|f| sample(keys, f as f64, timing)).collect()
+}
+pub fn actors(bodies: &[Body]) -> String {
+    let rows: Vec<Vec<f64>> = bodies.iter().map(|b| pack(*b)).collect();
+    format!("{:?}", rows)
+}
+pub fn clip(
+    title: &str,
+    fps: i32,
+    frames: &[Cast],
+    cameras: &[Camera],
+    review: &[usize],
+) -> String {
+    assert!(fps > 0 && frames.len() == cameras.len() && !frames.is_empty());
+    let mut s = format!(
+        r#"{{"format":"sketchbook/clip/1","profiles":{},"title":{},"fps":{},"review":{:?},"frames":["#,
+        crate::profile::json(),
+        quote(title),
+        fps,
+        review
+    );
+    for i in 0..frames.len() {
+        assert!(frames[i].len() == frames[0].len());
+        if i > 0 {
+            s.push(',');
+        }
+        s.push_str(&format!(
+            r#"{{"camera":{},"actors":{}}}"#,
+            cameras[i].json(),
+            actors(&frames[i])
+        ));
+    }
+    s.push_str("]}");
+    s
+}
+
+// Continuous camera from keyed [frame, azimuth, elevation, minimum height].
+// Anticipate outstretched limbs and ease out of wide poses without cuts.
+pub fn follow(frames: &[Cast], lenses: &[[f64; 4]], aspect: f64) -> Vec<Camera> {
+    assert!(!lenses.is_empty() && !frames.is_empty() && aspect > 0.0);
+    for i in 1..lenses.len() {
+        assert!(lenses[i][0] > lenses[i - 1][0]);
+    }
+    let mut bounds = Vec::new();
+    for cast in frames {
+        assert!(!cast.is_empty());
+        let mut lo = cast[0].p[0];
+        let mut hi = lo;
+        for b in cast {
+            for p in b.p {
+                for i in 0..3 {
+                    lo[i] = lo[i].min(p[i]);
+                    hi[i] = hi[i].max(p[i]);
+                }
+            }
+        }
+        let mut c = lo;
+        for i in 0..3 {
+            c[i] = (hi[i] + lo[i]) * 0.5;
+        }
+        bounds.push((c, (hi[1] - lo[1]).max((hi[0] - lo[0]) / aspect) + 0.36));
+    }
+    let at = |i: i32| i.clamp(0, frames.len() as i32 - 1) as usize;
+    let mut spans = Vec::new();
+    let mut cameras = Vec::new();
+    let mut index = 0;
+    for f in 0..frames.len() as i32 {
+        while index + 1 < lenses.len() && lenses[index + 1][0] <= f as f64 {
+            index += 1;
+        }
+        let mut lens = lenses[index];
+        if index + 1 < lenses.len() && f as f64 > lens[0] {
+            let next = lenses[index + 1];
+            let t = crate::mannequin::smooth((f as f64 - lens[0]) / (next[0] - lens[0]));
+            for j in 1..4 {
+                lens[j] += (next[j] - lens[j]) * t;
+            }
+        }
+        let mut c = [0.0; 3];
+        let mut size = lens[3];
+        for i in -5i32..=5 {
+            let (mid, s) = bounds[at(f + i)];
+            let d = i.abs() as f64;
+            for j in 0..3 {
+                c[j] += mid[j] * ((6.0 - d) / 36.0);
+            }
+            size = size.max(s * (1.14 - 0.045 * d));
+        }
+        let eye = orbit(c, size * 1.74, lens[1], lens[2], 36.0);
+        let mut span = 0.5f64;
+        for i in -3i32..=3 {
+            for b in &frames[at(f + i)] {
+                for j in 0..25 {
+                    let [x, y, d] = eye.local(b.p[j]);
+                    if d < 0.1 {
+                        continue;
+                    }
+                    let margin = if j == 0 || j == 1 || j == 4 {
+                        0.16
+                    } else {
+                        0.072
+                    };
+                    span = span.max(
+                        (1.09 - 0.049 * i.abs() as f64)
+                            * ((x.abs() + margin) / aspect).max(y.abs() + margin)
+                            * 2.0
+                            / d,
+                    );
+                }
+            }
+        }
+        spans.push(span);
+        cameras.push(eye);
+    }
+    for f in 0..frames.len() as i32 {
+        let mut fit = 0.0;
+        for j in -3i32..=3 {
+            let mut local = spans[f as usize];
+            for d in -7..=7 {
+                local = local.max(spans[at(f + j + d)] * (1.0 - 0.012 * (d * d) as f64));
+            }
+            fit += local * (4 - j.abs()) as f64 / 16.0;
+        }
+        cameras[f as usize].vfov = 2.0 * (fit * 0.5).atan().to_degrees();
+    }
+    cameras
+}

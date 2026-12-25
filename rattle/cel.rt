@@ -1,0 +1,74 @@
+// Guide geometry for inkers. The live host still owns stroke deposition,
+// layer masks, colour blending, diffusion and the final exposure.
+pub type XY = [f64; 2];
+pub type Cubic = [XY; 4];
+pub fn between(a: &[XY], b: &[XY], t: f64, bow: f64) -> Vec<XY> {
+    assert_eq!(a.len(), b.len());
+    let q = 4.0 * t * (1.0 - t) * bow;
+    a.iter()
+        .zip(b)
+        .map(|(a, b)| {
+            let dx = b[0] - a[0];
+            let dy = b[1] - a[1];
+            [a[0] + dx * t - dy * q, a[1] + dy * t + dx * q]
+        })
+        .collect()
+}
+pub fn between_curves(a: Cubic, b: Cubic, t: f64) -> Cubic {
+    let mut c = a;
+    for i in 0..4 {
+        for j in 0..2 {
+            c[i][j] += (b[i][j] - a[i][j]) * t;
+        }
+    }
+    c
+}
+pub fn point(c: Cubic, t: f64) -> XY {
+    let u = 1.0 - t;
+    let axis = |i: usize| {
+        u * u * u * c[0][i]
+            + 3.0 * u * u * t * c[1][i]
+            + 3.0 * u * t * t * c[2][i]
+            + t * t * t * c[3][i]
+    };
+    [axis(0), axis(1)]
+}
+pub fn ribbon(c: Cubic, width: &[f64], steps: usize) -> Vec<XY> {
+    assert!(width.len() > 1 && steps >= 2);
+    let mut result = Vec::new();
+    let mut other = Vec::new();
+    for i in 0..=steps {
+        let t = i as f64 / steps as f64;
+        let [x, y] = point(c, t);
+        let a = point(c, (t - 0.001).max(0.0));
+        let b = point(c, (t + 0.001).min(1.0));
+        let dx = b[0] - a[0];
+        let dy = b[1] - a[1];
+        let u = t * (width.len() - 1) as f64;
+        let k = (u as usize).min(width.len() - 2);
+        let d = dx.hypot(dy);
+        let r = if d == 0.0 {
+            0.0
+        } else {
+            (width[k] + (width[k + 1] - width[k]) * (u - k as f64)) * 0.5 / d
+        };
+        result.push([x - dy * r, y + dx * r]);
+        other.push([x + dy * r, y - dx * r]);
+    }
+    result.extend(other.into_iter().rev());
+    result
+}
+pub fn contour(points: &[XY], closed: bool) -> String {
+    assert!(!points.is_empty());
+    let mut out = String::from("M");
+    for (i, [x, y]) in points.iter().enumerate() {
+        if i > 0 {
+            out.push('L');
+        }
+        out.push_str(&format!("{} {}", x, y));
+    }
+    if closed {
+        out.push('Z');
+    }
+    out
+}

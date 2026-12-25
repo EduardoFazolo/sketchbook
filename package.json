@@ -1,0 +1,20 @@
+{
+  "name": "sketchbook",
+  "version": "0.1.0",
+  "description": "A drawing tool for AI agents. Write strokes in code, get paintings, type, concept art and animation.",
+  "type": "module",
+  "private": true,
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": "github:EduardoFazolo/sketchbook",
+  "bin": { "sketchbook": "bin/sketchbook.mjs" },
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "test": "node --test 'host/**/*.test.ts' 'rattle/*.test.ts' 'test/*.test.mjs'"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "^1.2.1",
+    "bun": "^1.3.11",
+    "svg-path-properties": "^2.2.1",
+    "three": "^0.186.0"
+  }
+}

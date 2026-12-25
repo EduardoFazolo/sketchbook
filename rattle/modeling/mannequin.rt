@@ -1,0 +1,451 @@
+// Sketchbook mannequin. Coordinates are world metres, with +Y up and
+// anatomical right along +Z for a figure looking down +X.
+pub type P = [f64; 3];
+pub const L: usize = 0;
+pub const R: usize = 1;
+const X: P = [1.0, 0.0, 0.0];
+const Y: P = [0.0, 1.0, 0.0];
+const DOWN: P = [0.0, -1.0, 0.0];
+
+#[derive(Clone, Copy)]
+pub enum Chain {
+    Bend(P, P), // upper and lower directions
+    To(P, P),   // target point and bend pole
+}
+
+#[derive(Clone, Copy)]
+pub struct Spec {
+    pub at: Option<P>,
+    pub scale: f64,
+    pub build: f64,
+    pub legs: f64,
+    pub arms: f64,
+    pub up: P,
+    pub face: P,
+    pub hips: Option<P>,
+    pub look: Option<P>,
+    pub la: Chain,
+    pub ra: Chain,
+    pub ll: Chain,
+    pub rl: Chain,
+    pub lt: Option<P>,
+    pub rt: Option<P>,
+}
+
+impl Default for Spec {
+    fn default() -> Self {
+        Spec {
+            at: None,
+            scale: 1.0,
+            build: 1.0,
+            legs: 1.0,
+            arms: 1.0,
+            up: Y,
+            face: X,
+            hips: None,
+            look: None,
+            la: Chain::Bend([0.0, -1.0, -0.18], [0.15, -1.0, 0.0]),
+            ra: Chain::Bend([0.0, -1.0, 0.18], [0.15, -1.0, 0.0]),
+            ll: Chain::Bend(DOWN, DOWN),
+            rl: Chain::Bend(DOWN, DOWN),
+            lt: None,
+            rt: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub struct Body {
+    // Root, chest, sternum, neck, head, chin, crown, then left and right
+    // shoulder, elbow, wrist, fist, hip, knee, ankle, heel, toe.
+    pub p: [P; 25],
+    pub up: P,
+    pub right: P,
+    pub front: P,
+    pub hip_right: P,
+    pub look: P,
+    pub head_right: P,
+    pub head_up: P,
+    pub scale: f64,
+    pub build: f64,
+    pub errors: [f64; 4], // left wrist/ankle, right wrist/ankle
+}
+
+pub(crate) fn offset(a: P, v: P, k: f64) -> P {
+    [a[0] + v[0] * k, a[1] + v[1] * k, a[2] + v[2] * k]
+}
+pub(crate) fn sub(a: P, b: P) -> P {
+    offset(a, b, -1.0)
+}
+pub(crate) fn dot(a: P, b: P) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+pub(crate) fn cross(a: P, b: P) -> P {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+pub(crate) fn unit(a: P) -> P {
+    let n = dot(a, a);
+    assert!(n.is_finite() && n >= 1e-12, "Expected a nonzero finite direction");
+    let s = 1.0 / n.sqrt();
+    [a[0] * s, a[1] * s, a[2] * s]
+}
+pub(crate) fn dist(a: P, b: P) -> f64 {
+    let v = sub(b, a);
+    dot(v, v).sqrt()
+}
+pub(crate) fn direction(a: P, b: P) -> P {
+    unit(sub(b, a))
+}
+pub(crate) fn lerp(a: P, b: P, t: f64) -> P {
+    offset(a, sub(b, a), t)
+}
+pub fn perpendicular(reference: P, axis: P) -> P {
+    let v = offset(reference, axis, -dot(reference, axis));
+    if dot(v, v) < 1e-8 {
+        unit(cross(axis, if axis[1].abs() < 0.95 { Y } else { X }))
+    } else {
+        unit(v)
+    }
+}
+
+pub fn solve(a: P, chain: Chain, l: f64, m: f64) -> (P, P) {
+    match chain {
+        Chain::Bend(upper, lower) => {
+            let b = offset(a, unit(upper), l);
+            (b, offset(b, unit(lower), m))
+        }
+        Chain::To(to, pole) => {
+            let d = (l + m).min(((l - m).abs() + 1e-7).max(dist(a, to)));
+            let dir = direction(a, to);
+            let along = (l * l - m * m + d * d) / (2.0 * d);
+            let height = (l * l - along * along).max(0.0).sqrt();
+            (offset(offset(a, dir, along), perpendicular(pole, dir), height), offset(a, dir, d))
+        }
+    }
+}
+fn miss(chain: Chain, end: P) -> f64 {
+    match chain {
+        Chain::To(to, _) => dist(to, end),
+        Chain::Bend(_, _) => 0.0,
+    }
+}
+pub(crate) fn shoulder(side: usize) -> usize {
+    assert!(side <= R);
+    7 + 9 * side
+}
+
+pub fn pose(s: Spec) -> Body {
+    let scale = s.scale;
+    let build = s.build;
+    for k in [scale, build, s.legs, s.arms] {
+        assert!(k.is_finite() && k > 0.0, "Expected positive proportions");
+    }
+    let up = unit(s.up);
+    let right = unit(cross(unit(s.face), up));
+    let front = cross(up, right);
+    let hip_right = match s.hips {
+        Some(h) => unit(cross(h, up)),
+        None => right,
+    };
+    let look = match s.look {
+        Some(h) => unit(h),
+        None => front,
+    };
+    let head_right = perpendicular(right, look);
+    let head_up = cross(head_right, look);
+
+    let mut p = [[0.0; 3]; 25];
+    p[0] = s.at.unwrap_or([0.0, (0.89 * s.legs + 0.09) * scale, 0.0]);
+    p[1] = offset(p[0], up, 0.465 * scale);
+    p[2] = offset(offset(p[1], front, 0.132 * scale), up, -0.076 * scale);
+    p[3] = offset(offset(p[1], up, 0.105 * scale), front, 0.024 * scale);
+    p[4] = offset(offset(p[3], head_up, 0.107 * scale), look, 0.034 * scale);
+    p[5] = offset(offset(p[4], look, 0.085 * scale), head_up, -0.111 * scale);
+    p[6] = offset(p[4], head_up, 0.138 * scale);
+
+    let mut errors = [0.0; 4];
+    for side in [L, R] {
+        let (sign, arm, leg, foot) =
+            if side == L { (-1.0, s.la, s.ll, s.lt) } else { (1.0, s.ra, s.rl, s.rt) };
+        let i = shoulder(side);
+        p[i] = offset(p[1], right, sign * 0.196 * scale * build);
+        let (elbow, wrist) = solve(p[i], arm, 0.316 * scale * s.arms, 0.269 * scale * s.arms);
+        p[i + 1] = elbow;
+        p[i + 2] = wrist;
+        p[i + 3] = offset(wrist, direction(elbow, wrist), 0.105 * scale);
+        p[i + 4] = offset(p[0], hip_right, sign * 0.1 * scale * build);
+        let (knee, ankle) = solve(p[i + 4], leg, 0.45 * scale * s.legs, 0.44 * scale * s.legs);
+        p[i + 5] = knee;
+        p[i + 6] = ankle;
+        let toe = unit(foot.or(s.hips).unwrap_or(s.face));
+        let sole = offset(ankle, perpendicular(sub(knee, ankle), toe), -0.09 * scale);
+        p[i + 7] = offset(sole, toe, -0.047 * scale);
+        p[i + 8] = offset(sole, toe, 0.174 * scale);
+        errors[2 * side] = miss(arm, wrist);
+        errors[2 * side + 1] = miss(leg, ankle);
+    }
+    for point in p {
+        assert!(dot(point, point).is_finite(), "Nonfinite joint");
+    }
+    Body { p, up, right, front, hip_right, look, head_right, head_up, scale, build, errors }
+}
+
+// Pin the whole body before solving world contacts.
+pub fn pin(mut b: Body, joint: usize, target: P) -> Body {
+    let delta = sub(target, b.p[joint]);
+    for p in &mut b.p {
+        *p = offset(*p, delta, 1.0);
+    }
+    b
+}
+
+// Solve to the middle of the fist, then recover the wrist along the forearm.
+pub fn reach(mut b: Body, side: usize, center: P, pole: P) -> Body {
+    let i = shoulder(side);
+    let l = dist(b.p[i], b.p[i + 1]);
+    let m = dist(b.p[i + 1], b.p[i + 2]);
+    let (elbow, contact) = solve(b.p[i], Chain::To(center, pole), l, m + 0.071 * b.scale);
+    let dir = direction(elbow, contact);
+    b.p[i + 1] = elbow;
+    b.p[i + 2] = offset(elbow, dir, m);
+    b.p[i + 3] = offset(b.p[i + 2], dir, 0.105 * b.scale);
+    b.errors[2 * side] = dist(contact, center);
+    b
+}
+pub fn grip(b: Body, side: usize) -> P {
+    let i = shoulder(side);
+    lerp(b.p[i + 2], b.p[i + 3], 71.0 / 105.0)
+}
+pub fn sole(b: Body, side: usize) -> f64 {
+    let i = shoulder(side);
+    b.p[i + 7][1].min(b.p[i + 8][1])
+}
+pub fn lift(b: Body, dy: f64) -> Body {
+    pin(b, 0, offset(b.p[0], Y, dy))
+}
+pub fn ground(b: Body) -> Body {
+    lift(b, -sole(b, L).min(sole(b, R)))
+}
+
+// Unit quaternions in xyzw order. Keep the same basis and antipode choices
+// as Sketchbook's Three.js rotations, including half turns.
+type Q = [f64; 4];
+fn basis(x: P, y: P) -> Q {
+    let z = cross(x, y);
+    let trace = x[0] + y[1] + z[2];
+    if trace > 0.0 {
+        let s = 0.5 / (trace + 1.0).sqrt();
+        [(y[2] - z[1]) * s, (z[0] - x[2]) * s, (x[1] - y[0]) * s, 0.25 / s]
+    } else if x[0] > y[1] && x[0] > z[2] {
+        let s = 2.0 * (1.0 + x[0] - y[1] - z[2]).sqrt();
+        [0.25 * s, (y[0] + x[1]) / s, (z[0] + x[2]) / s, (y[2] - z[1]) / s]
+    } else if y[1] > z[2] {
+        let s = 2.0 * (1.0 + y[1] - x[0] - z[2]).sqrt();
+        [(y[0] + x[1]) / s, 0.25 * s, (z[1] + y[2]) / s, (z[0] - x[2]) / s]
+    } else {
+        let s = 2.0 * (1.0 + z[2] - x[0] - y[1]).sqrt();
+        [(z[0] + x[2]) / s, (z[1] + y[2]) / s, 0.25 * s, (x[1] - y[0]) / s]
+    }
+}
+fn axis(v: P, q: Q) -> P {
+    let [x, y, z, w] = q;
+    let [a, b, c] = cross([x, y, z], v);
+    let (a, b, c) = (2.0 * a, 2.0 * b, 2.0 * c);
+    [v[0] + w * a + y * c - z * b, v[1] + w * b + z * a - x * c, v[2] + w * c + x * b - y * a]
+}
+fn qdot(a: Q, b: Q) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3]
+}
+fn normalized(q: Q) -> Q {
+    let k = 1.0 / qdot(q, q).sqrt();
+    [q[0] * k, q[1] * k, q[2] * k, q[3] * k]
+}
+fn slerp(a: Q, b: Q, t: f64) -> Q {
+    let d = qdot(a, b);
+    let (u, v) = if d.abs() < 0.9995 {
+        let angle = d.abs().acos();
+        (((1.0 - t) * angle).sin() / angle.sin(), (t * angle).sin() / angle.sin())
+    } else {
+        (1.0 - t, t)
+    };
+    let v = if d < 0.0 { -v } else { v };
+    let q = [a[0] * u + b[0] * v, a[1] * u + b[1] * v, a[2] * u + b[2] * v, a[3] * u + b[3] * v];
+    if d.abs() < 0.9995 {
+        q
+    } else {
+        normalized(q)
+    }
+}
+pub(crate) fn turn(a: P, b: P, t: f64) -> P {
+    let w = 1.0 + dot(a, b);
+    let q = if w < 1e-8 {
+        if a[0].abs() > a[2].abs() {
+            [-a[1], a[0], 0.0, 0.0]
+        } else {
+            [0.0, -a[2], a[1], 0.0]
+        }
+    } else {
+        let [x, y, z] = cross(a, b);
+        [x, y, z, w]
+    };
+    axis(a, slerp([0.0, 0.0, 0.0, 1.0], normalized(q), t))
+}
+
+// Rotate the bend plane and interpolate flexion separately, preserving
+// the knee or elbow's bend direction throughout the turn.
+fn hinge(b: &Body, i: usize) -> (Q, f64) {
+    let upper = direction(b.p[i], b.p[i + 1]);
+    let lower = direction(b.p[i + 1], b.p[i + 2]);
+    let cosine = dot(upper, lower) / (dot(upper, upper) * dot(lower, lower)).sqrt();
+    (basis(upper, perpendicular(lower, upper)), cosine.clamp(-1.0, 1.0).acos())
+}
+fn limb(a: &Body, b: &Body, i: usize, t: f64) -> Chain {
+    let (p, x) = hinge(a, i);
+    let (q, y) = hinge(b, i);
+    let bend = x + (y - x) * t;
+    let frame = slerp(p, q, t);
+    Chain::Bend(axis(X, frame), axis([bend.cos(), bend.sin(), 0.0], frame))
+}
+fn leg(a: &Body, b: &Body, side: usize, t: f64) -> Chain {
+    let h = shoulder(side) + 4;
+    if sole(*a, side).abs() < 0.012 && sole(*b, side).abs() < 0.012 {
+        // Both soles touch the floor at their keys. Keep planted ankles
+        // fixed, and let a travelling ankle rise through mid-step.
+        let f = h + 2;
+        let mut dest = lerp(a.p[f], b.p[f], t);
+        let travel = dist(a.p[f], b.p[f]);
+        dest[1] += ((travel - 0.035).max(0.0) * 0.23).min(0.115) * (t * std::f64::consts::PI).sin();
+        let pole =
+            |p: &Body| perpendicular(direction(p.p[h], p.p[h + 1]), direction(p.p[h], p.p[f]));
+        Chain::To(dest, turn(pole(a), pole(b), t))
+    } else {
+        limb(a, b, h, t)
+    }
+}
+fn toe(b: &Body, side: usize) -> P {
+    let i = shoulder(side) + 7;
+    direction(b.p[i], b.p[i + 1])
+}
+pub(crate) fn arms(b: &Body) -> f64 {
+    dist(b.p[16], b.p[17]) / (0.316 * b.scale)
+}
+pub(crate) fn legs(b: &Body) -> f64 {
+    dist(b.p[11], b.p[12]) / (0.45 * b.scale)
+}
+fn local_hips(b: &Body, field: Q) -> P {
+    let [x, y, z, w] = field;
+    axis(cross(b.up, b.hip_right), [-x, -y, -z, w])
+}
+pub fn between(a: Body, b: Body, t: f64) -> Body {
+    assert!(t.is_finite(), "Expected a finite fraction");
+    if t <= 0.0 || a == b {
+        return a;
+    }
+    if t >= 1.0 {
+        return b;
+    }
+
+    let mix = |x: f64, y: f64| x + (y - x) * t;
+    let qa = basis(a.front, a.up);
+    let qb = basis(b.front, b.up);
+    let torso = slerp(qa, qb, t);
+    let head = slerp(basis(a.look, a.head_up), basis(b.look, b.head_up), t);
+    let hips = axis(turn(local_hips(&a, qa), local_hips(&b, qb), t), torso);
+    let result = pose(Spec {
+        at: Some(lerp(a.p[0], b.p[0], t)),
+        scale: mix(a.scale, b.scale),
+        build: mix(a.build, b.build),
+        arms: mix(arms(&a), arms(&b)),
+        legs: mix(legs(&a), legs(&b)),
+        up: axis(Y, torso),
+        face: axis(X, torso),
+        hips: Some(hips),
+        look: Some(axis(X, head)),
+        la: limb(&a, &b, shoulder(L), t),
+        ra: limb(&a, &b, shoulder(R), t),
+        ll: leg(&a, &b, L, t),
+        rl: leg(&a, &b, R, t),
+        lt: Some(turn(toe(&a, L), toe(&b, L), t)),
+        rt: Some(turn(toe(&a, R), toe(&b, R), t)),
+    });
+    let bottom = sole(result, L).min(sole(result, R));
+    if bottom < 0.0 {
+        lift(result, -bottom)
+    } else {
+        result
+    }
+}
+
+pub fn smooth(x: f64) -> f64 {
+    x * x * (3.0 - 2.0 * x)
+}
+pub fn settle(x: f64) -> f64 {
+    0.45 * x + 0.55 * smooth(x)
+}
+
+// Yaw around Y, then roll around Z (degrees). Resolve at the new lengths
+// before pinning shared contacts.
+pub fn recast(b: Body, at: P, yaw: f64, roll: f64, scale: f64, build: f64) -> Body {
+    let half = |angle: f64| angle * std::f64::consts::PI / 180.0 / 2.0;
+    let (sy, cy) = half(yaw).sin_cos();
+    let (sz, cz) = half(roll).sin_cos();
+    let q = [-sz * sy, cz * sy, sz * cy, cz * cy];
+    let aim = |i: usize| axis(direction(b.p[i], b.p[i + 1]), q);
+    let bend = |i: usize| Chain::Bend(aim(i), aim(i + 1));
+    pose(Spec {
+        at: Some(at),
+        scale,
+        build,
+        arms: arms(&b),
+        legs: legs(&b),
+        up: axis(b.up, q),
+        face: axis(b.front, q),
+        hips: Some(axis(cross(b.up, b.hip_right), q)),
+        look: Some(axis(b.look, q)),
+        la: bend(7),
+        ra: bend(16),
+        ll: bend(11),
+        rl: bend(20),
+        lt: Some(aim(14)),
+        rt: Some(aim(23)),
+    })
+}
+
+pub fn tests() {
+    for scale in [0.6, 1.0, 1.75] {
+        let b = pose(Spec { scale, legs: 0.92, arms: 1.13, build: 1.15, ..Spec::default() });
+        assert!(sole(b, L).abs() < 1e-9 && sole(b, R).abs() < 1e-9);
+        assert!((dist(b.p[7], b.p[8]) - 0.316 * scale * 1.13).abs() < 1e-9);
+        assert!((dist(b.p[20], b.p[21]) - 0.45 * scale * 0.92).abs() < 1e-9);
+        let turned = recast(b, [2.0, 3.0, 4.0], 180.0, 0.0, 0.8, 1.0);
+        assert!(turned.p[0] == [2.0, 3.0, 4.0] && dot(turned.front, b.front) < -0.99999);
+        assert!((dist(turned.p[7], turned.p[8]) - 0.316 * 0.8 * 1.13).abs() < 1e-9);
+    }
+
+    let a = pose(Spec::default());
+    let pinned = pin(a, 19, Y);
+    assert!(pinned.p[19] == Y && a.p[19][2] > 0.0);
+    let b = pose(Spec { ra: Chain::To([1.0, 1.445, 0.196], DOWN), ..Spec::default() });
+    assert!((b.errors[2] - 0.415).abs() < 1e-8);
+    let target = [0.45, 1.25, 0.2];
+    let c = reach(b, R, target, DOWN);
+    assert!((dist(c.p[18], c.p[17]) - 0.269).abs() < 1e-9);
+    assert!(dist(grip(c, R), target) < 1e-9 && b.p[18][0] == 0.585);
+
+    let end =
+        pose(Spec { ra: Chain::Bend([1.0, 0.5, 0.1], X), up: [0.42, 1.0, 0.0], ..Spec::default() });
+    assert!(
+        between(a, end, -0.1) == a && between(a, end, 1.1) == end && between(end, end, 0.3) == end
+    );
+    for i in 1..20 {
+        let m = between(a, end, i as f64 / 20.0);
+        assert!(dist(m.p[22], a.p[22]) < 1e-6 && sole(m, L).abs() < 1e-6);
+        assert!((dist(m.p[18], m.p[17]) - 0.269).abs() < 1e-8);
+        assert!(dot(m.up, m.front).abs() < 1e-8);
+    }
+    let step = pin(a, 0, [0.45, 0.98, 0.0]);
+    let mid = between(a, step, 0.5);
+    assert!((mid.p[13][1] - a.p[13][1] - 0.09545).abs() < 1e-9);
+    assert!(sole(ground(mid), L).abs() < 1e-9);
+    assert!(dist(turn(X, [-1.0, 0.0, 0.0], 1.0), [-1.0, 0.0, 0.0]) < 1e-9);
+}

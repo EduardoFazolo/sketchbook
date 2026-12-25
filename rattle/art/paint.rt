@@ -1,0 +1,476 @@
+// Sketchbook brush input in page coordinates. The host deposits pigment on
+// Canvas from guided samples. Keep the raw samples alongside them for editing.
+use crate::quote;
+use std::f64::consts::PI;
+
+pub const MEDIA: [&str; 12] = [
+    "Ink",
+    "Charcoal",
+    "Watercolor",
+    "Knife",
+    "Dry oil",
+    "Sumi-e",
+    "Gouache",
+    "Palette knife",
+    "Graphite",
+    "Pastel",
+    "Impasto",
+    "Wet-on-wet",
+];
+pub const INSTRUMENTS: [&str; 6] = ["grove", "crags", "cumulus", "skyline", "silhouette", "blot"];
+pub type Sample = [f64; 3];
+const SAFE: i64 = 9007199254740991;
+
+fn check_pigment(hex: &str) {
+    assert!(
+        hex.len() == 7 && hex.starts_with('#') && hex[1..].bytes().all(|b| b.is_ascii_hexdigit()),
+        "Expected #rrggbb"
+    );
+}
+
+// A symmetric box filter shrinks near the ends so the pen remains anchored.
+fn soften(values: &[f64], radius: usize) -> Vec<f64> {
+    if radius == 0 {
+        return values.to_vec();
+    }
+    let mut prefix = vec![0.0];
+    for (i, &v) in values.iter().enumerate() {
+        prefix.push(prefix[i] + v);
+    }
+    let mut result = Vec::with_capacity(values.len());
+    for (i, &v) in values.iter().enumerate() {
+        let r = radius.min(i).min(values.len() - i - 1);
+        result.push(if r == 0 { v } else { (prefix[i + r + 1] - prefix[i - r]) / (2 * r + 1) as f64 });
+    }
+    result
+}
+
+fn curve(values: Vec<f64>, radius: f64) -> Vec<f64> {
+    if radius == 0.0 {
+        return values;
+    }
+    let low = radius.floor() as usize;
+    let pass = |r| soften(&soften(&values, r), r);
+    let mut fine = pass(low);
+    let coarse = pass(low + 1);
+    for i in 0..fine.len() {
+        fine[i] += (coarse[i] - fine[i]) * (radius - low as f64);
+    }
+    fine
+}
+
+// Supply 0.72 for an unsensed pressure. Empty times means use pressure
+// directly. Otherwise the clock is elapsed milliseconds for each raw sample.
+pub fn trace(path: &[Sample], size: f64, smoothing: f64, dynamics: f64, times: &[f64]) -> Vec<Sample> {
+    assert!(size > 0.0 && size <= 512.0);
+    assert!(smoothing >= 0.0 && smoothing <= 100.0 && dynamics >= 0.0 && dynamics <= 100.0);
+    assert!(!path.is_empty() && path.len() <= 60000);
+    assert!(times.is_empty() || times.len() == path.len());
+    for (i, &t) in times.iter().enumerate() {
+        assert!(t.is_finite() && t >= 0.0 && (i == 0 || t >= times[i - 1]));
+    }
+    let mut distances = vec![0.0];
+    for (i, &[x, y, p]) in path.iter().enumerate() {
+        assert!(x.abs() <= 1e5 && y.abs() <= 1e5 && p >= 0.0 && p <= 1.0);
+        if i > 0 {
+            let d = (x - path[i - 1][0]).hypot(y - path[i - 1][1]);
+            distances.push(distances[i - 1] + d);
+        }
+    }
+    let length = distances[path.len() - 1];
+    if length < 1.0 || (smoothing == 0.0 && dynamics == 0.0) {
+        return path.to_vec();
+    }
+
+    // Uniform arc length makes stabilization independent of input event rate.
+    let count = (length / 2.0).ceil().clamp(2.0, 2000.0) as usize;
+    let step = length / count as f64;
+    let mut xs = Vec::new();
+    let mut ys = Vec::new();
+    let mut pressures = Vec::new();
+    let mut ticks = Vec::new();
+    let mut j = 1;
+    for i in 0..=count {
+        let at = if i == count { length } else { i as f64 * step };
+        while j < path.len() - 1 && distances[j] <= at {
+            j += 1;
+        }
+        let span = distances[j] - distances[j - 1];
+        let t = if span > 0.0 { (at - distances[j - 1]) / span } else { 1.0 };
+        let mix = |a: f64, b: f64| a + (b - a) * t;
+        let (a, b) = (path[j - 1], path[j]);
+        xs.push(mix(a[0], b[0]));
+        ys.push(mix(a[1], b[1]));
+        pressures.push(mix(a[2], b[2]));
+        if !times.is_empty() {
+            ticks.push(mix(times[j - 1], times[j]));
+        }
+    }
+    let strength = smoothing / 100.0;
+    let radius = (count as f64 * 0.23).min((2.0 + 28.0 * strength) * strength / step);
+    let x = curve(xs, radius);
+    let y = curve(ys, radius);
+    let window = (10.0 / step).round().max(1.0) as usize;
+    let pressure = soften(&pressures, window);
+    let taper = (length * 0.33).min(12.0_f64.max(size * 2.2));
+    let mut guided = Vec::new();
+    for i in 0..=count {
+        let mut p = pressures[i];
+        if dynamics > 0.0 {
+            let weight = if ticks.is_empty() {
+                pressure[i]
+            } else {
+                let lo = i.saturating_sub(window);
+                let hi = count.min(i + window);
+                let speed = step * (hi - lo) as f64 / (ticks[hi] - ticks[lo]).max(1.0);
+                0.04 + 0.96 / (1.0 + 1.7 * speed * speed)
+            };
+            let edge = (step * i.min(count - i) as f64 / taper).min(1.0);
+            let profile = weight * edge * (2.0 - edge);
+            p += (profile - p) * (dynamics / 100.0);
+        }
+        guided.push([x[i], y[i], p]);
+    }
+    if smoothing > 0.0 {
+        return guided;
+    }
+
+    // Reinsert corners between samples exactly once for an unsmoothed nib.
+    let mut result = Vec::new();
+    let mut i = 1;
+    for k in 0..count {
+        result.push(guided[k]);
+        while i < path.len() - 1 && distances[i] < (k + 1) as f64 * step {
+            let part = distances[i] / step - k as f64;
+            if part > 1e-6 && distances[i] > distances[i - 1] {
+                let p = guided[k][2];
+                result.push([path[i][0], path[i][1], p + (guided[k + 1][2] - p) * part]);
+            }
+            i += 1;
+        }
+    }
+    result.push(guided[count]);
+    result
+}
+
+pub fn mark(
+    medium: &str,
+    color: &str,
+    size: f64,
+    seed: i64,
+    path: &[Sample],
+    smoothing: f64,
+    dynamics: f64,
+    times: &[f64],
+) -> String {
+    assert!(MEDIA.contains(&medium) && seed >= -SAFE && seed <= SAFE);
+    check_pigment(color);
+    let guided = trace(path, size, smoothing, dynamics, times);
+    let clock = if times.is_empty() { String::new() } else { format!(",\"times\":{:?}", times) };
+    format!("{{\"medium\":{},\"color\":{},\"size\":{},\"seed\":{},\"path\":{:?},\"smoothing\":{},\"dynamics\":{},\"guided\":{:?}{}}}",
+            quote(medium), quote(color), size, seed, path, smoothing, dynamics, guided, clock)
+}
+
+pub fn marks(items: &[String]) -> String {
+    assert!(items.len() <= 1000);
+    format!("[{}]", items.join(","))
+}
+
+// Defer generated shapes to the host layer's random stream and detail level.
+// Dyes are ordered dark, mid, light, accent.
+pub fn instrument(
+    name: &str,
+    w: f64,
+    h: f64,
+    dyes: [&str; 4],
+    count: i32,
+    symmetry: bool,
+    roughness: f64,
+) -> String {
+    assert!(INSTRUMENTS.contains(&name));
+    assert!(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 && h / w <= 100.0);
+    assert!(count >= 1 && count <= 256 && roughness.is_finite());
+    for dye in dyes {
+        check_pigment(dye);
+    }
+    format!("{{\"name\":{},\"width\":{},\"height\":{},\"dyes\":{{\"dark\":{},\"mid\":{},\"light\":{},\"accent\":{}}},\"count\":{},\"symmetry\":{},\"roughness\":{}}}",
+            quote(name), w, h, quote(dyes[0]), quote(dyes[1]), quote(dyes[2]), quote(dyes[3]),
+            count, symmetry, roughness)
+}
+
+// Same keyed stream as model.ts. These internal keys contain only ASCII.
+struct Stream(u32);
+impl Stream {
+    fn new(key: &str) -> Self {
+        let mut h = 2166136261_u32;
+        for c in key.bytes() {
+            h = (h ^ c as u32).wrapping_mul(16777619);
+        }
+        Self(h)
+    }
+    fn next(&mut self) -> f64 {
+        self.0 = self.0.wrapping_add(0x6d2b79f5);
+        let h = self.0;
+        let mut x = (h ^ (h >> 15)).wrapping_mul(h | 1);
+        x ^= x.wrapping_add((x ^ (x >> 7)).wrapping_mul(x | 61));
+        (x ^ (x >> 14)) as f64 / 4294967296.0
+    }
+    fn between(&mut self, lo: f64, hi: f64) -> f64 {
+        lo + (hi - lo) * self.next()
+    }
+}
+
+#[derive(Clone)]
+pub struct Look {
+    pub medium: String,
+    pub size: i32,
+    pub smoothing: i32,
+    pub dynamics: i32,
+    pub fills: i32,
+    pub color: String,
+    pub seed: i64,
+    pub form: i32,
+    pub hue: i32,
+    pub harmony: i32,
+    pub night: bool,
+    pub bend: i32,
+    pub twist: i32,
+    pub abstraction: i32,
+    pub detail: i32,
+    pub bleed: i32,
+    pub chaos: i32,
+}
+
+pub fn original() -> Look {
+    Look {
+        medium: "Ink".to_string(),
+        size: 115,
+        smoothing: 64,
+        dynamics: 80,
+        fills: 100,
+        color: String::new(),
+        seed: 0,
+        form: 0,
+        hue: 0,
+        harmony: 0,
+        night: false,
+        bend: 0,
+        twist: 0,
+        abstraction: 0,
+        detail: 100,
+        bleed: 0,
+        chaos: 0,
+    }
+}
+
+impl Look {
+    fn check(&self) {
+        assert!(MEDIA.contains(&self.medium.as_str()) && self.form >= 0);
+        assert!(self.seed >= 0 && self.seed <= SAFE && self.size >= 20 && self.size <= 320);
+        if !self.color.is_empty() {
+            check_pigment(&self.color);
+        }
+        assert!(self.hue >= 0 && self.hue <= 359);
+        for v in [self.bend, self.twist] {
+            assert!(v >= -100 && v <= 100);
+        }
+        for v in [
+            self.smoothing,
+            self.dynamics,
+            self.fills,
+            self.harmony,
+            self.abstraction,
+            self.detail,
+            self.bleed,
+            self.chaos,
+        ] {
+            assert!(v >= 0 && v <= 100);
+        }
+    }
+    pub fn json(&self) -> String {
+        self.check();
+        format!(
+            concat!(
+                "{{\"medium\":{},\"size\":{},\"smoothing\":{},\"dynamics\":{},\"fills\":{},",
+                "\"color\":{},\"seed\":{},\"form\":{},\"hue\":{},\"harmony\":{},\"night\":{},",
+                "\"bend\":{},\"twist\":{},\"abstraction\":{},\"detail\":{},\"bleed\":{},\"chaos\":{}}}"
+            ),
+            quote(&self.medium),
+            self.size,
+            self.smoothing,
+            self.dynamics,
+            self.fills,
+            quote(&self.color),
+            self.seed,
+            self.form,
+            self.hue,
+            self.harmony,
+            self.night,
+            self.bend,
+            self.twist,
+            self.abstraction,
+            self.detail,
+            self.bleed,
+            self.chaos
+        )
+    }
+}
+
+// JS Math.round sends exact negative ties toward positive infinity.
+fn nearest(x: f64) -> i32 {
+    (x + 0.5).floor() as i32
+}
+
+pub fn branch(parent: &Look, round: i64, spread: i32, forms: i32) -> Vec<Look> {
+    parent.check();
+    assert!(forms > 0 && parent.form < forms && round >= 0 && round <= SAFE);
+    assert!(spread > 0 && spread <= 100);
+    let mut palette = Stream::new(&format!("palette/{}/{}", parent.seed, round));
+    let shift = if round == 0 { 0.0 } else { palette.next() * 360.0 };
+    let mut rand = Stream::new(&format!("family/{}/{}", parent.seed, round));
+    let mut brushes = Vec::new();
+    for medium in MEDIA {
+        if medium != parent.medium.as_str() {
+            brushes.push(medium);
+        }
+    }
+    for i in (1..brushes.len()).rev() {
+        let j = (rand.next() * (i + 1) as f64) as usize;
+        brushes.swap(i, j);
+    }
+    let amount = spread as f64 / 100.0;
+    let mix = |src: i32, target: f64| nearest(src as f64 + (target - src as f64) * amount);
+    let mut family = Vec::new();
+    for i in 0..6 {
+        let mut child = parent.clone();
+        child.seed = (rand.next() * 2147483647.0) as i64;
+        if i < (6.0 * amount).floor() as usize {
+            child.form = ((parent.form as i64 + i as i64 + 1 + round) % forms as i64) as i32;
+        }
+        if i < (6.0 * amount).ceil() as usize {
+            child.medium = brushes[i].to_string();
+        }
+        let sign = if i % 2 == 1 { 1.0 } else { -1.0 };
+        let angle = sign * ((i / 2 * 61) as f64 + rand.between(18.0, 58.0));
+        let delta = ((angle + shift + 540.0) % 360.0 - 180.0) * amount;
+        child.hue = (parent.hue + nearest(delta) + 360) % 360;
+        child.harmony = mix(parent.harmony, if i == 2 { 100.0 } else { palette.next() * 82.0 });
+        if amount > 0.5 && (i == 1 || i == 4) {
+            child.night = !parent.night;
+        }
+        let heavy = ["Wet-on-wet", "Impasto", "Gouache", "Pastel"].contains(&child.medium.as_str());
+        child.size =
+            mix(parent.size, if heavy { rand.between(55.0, 128.0) } else { rand.between(84.0, 192.0) });
+        child.smoothing = mix(parent.smoothing, rand.between(8.0, 98.0));
+        child.dynamics = mix(parent.dynamics, rand.between(30.0, 100.0));
+        child.fills =
+            mix(parent.fills, if i == 2 { rand.between(10.0, 40.0) } else { rand.between(78.0, 100.0) });
+        child.bend = mix(parent.bend, -sign * rand.between(30.0, 100.0));
+        child.twist = mix(parent.twist, rand.between(-100.0, 100.0));
+        child.abstraction =
+            mix(parent.abstraction, if i == 3 { 100.0 } else { rand.between(0.0, 66.0) });
+        child.detail = mix(parent.detail, rand.between(23.0, 100.0));
+        child.bleed = mix(parent.bleed, rand.between(0.0, 84.0));
+        child.chaos = mix(parent.chaos, if i == 5 { 100.0 } else { rand.between(5.0, 62.0) });
+        family.push(child);
+    }
+    family
+}
+
+pub fn pigment(hex: &str, look: &Look) -> String {
+    check_pigment(hex);
+    if look.hue == 0 && !look.night && look.harmony == 0 {
+        return hex.to_string();
+    }
+    let channel = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).unwrap() as f64 / 255.0;
+    let (r, g, b) = (channel(1), channel(3), channel(5));
+    let top = r.max(g).max(b);
+    let low = r.min(g).min(b);
+    let range = top - low;
+    let h = if range == 0.0 {
+        0.0
+    } else if top == r {
+        60.0 * ((g - b) / range)
+    } else if top == g {
+        60.0 * (2.0 + (b - r) / range)
+    } else {
+        60.0 * (4.0 + (r - g) / range)
+    };
+    let mut l = (low + top) / 2.0;
+    let mut s = if range == 0.0 { 0.0 } else { range / (1.0 - (2.0 * l - 1.0).abs()) };
+    let harmony = look.harmony as f64 / 100.0;
+    let mut hue = h + look.hue as f64 + ((20.0 - h + 540.0) % 360.0 - 180.0) * harmony;
+    s *= 1.0 - harmony * 0.48;
+    l = (l + (l - 0.5) * harmony * 0.17).clamp(0.02, 0.98);
+    if look.night {
+        l = 0.07 + 0.88 * (1.0 - l);
+        if l < 0.24 || l > 0.79 {
+            hue += 180.0;
+            s = 0.36_f64.max(s * 0.7);
+        }
+    }
+    s *= 1.0 - 0.39 * (look.hue as f64 * PI / 360.0).sin().abs();
+    let rgb = |n: f64| {
+        let k = (n + hue / 30.0 + 12.0) % 12.0;
+        let v = l - s * l.min(1.0 - l) * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0);
+        nearest(v * 255.0)
+    };
+    format!("#{:02x}{:02x}{:02x}", rgb(0.0), rgb(8.0), rgb(4.0))
+}
+
+// One continuous displacement field for contours and their underlying fills.
+pub fn flow(w: f64, h: f64, look: &Look, x: f64, y: f64) -> [f64; 2] {
+    assert!(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0);
+    let phase = Stream::new(&format!("flow/{}", look.seed)).next() * 2.0 * PI;
+    let (u, v) = (x / w, y / h);
+    let f = look.chaos as f64 * 0.00023;
+    [
+        x + w
+            * (PI * u).sin()
+            * (look.twist as f64 * 0.00105 * (v * PI * 2.0).sin()
+                + f * (v * 16.0 + phase + u * 3.0).sin()),
+        y + h
+            * (PI * v).sin()
+            * (look.bend as f64 * 0.00105 * (u * PI * 2.0).cos()
+                + f * (u * 14.0 - phase + v * 4.0).cos()),
+    ]
+}
+
+// Regression values from the original Sketchbook study and trace functions.
+pub fn tests() {
+    let path = [[0.0, 0.0, 0.9], [100.0, 0.0, 0.6], [200.0, 0.0, 0.2]];
+    assert!(trace(&path, 14.0, 0.0, 0.0, &[]) == path.to_vec());
+    let speed = trace(&path, 14.0, 0.0, 100.0, &[0.0, 400.0, 424.0]);
+    assert!(speed.len() == 101 && speed[0][2] == 0.0 && speed[100][2] == 0.0);
+    assert!(speed[25][2] > speed[75][2] + 0.6);
+    let pen = trace(&path, 14.0, 0.0, 100.0, &[]);
+    assert!(pen[25][2] > pen[75][2] && pen[100][2] == 0.0);
+    let corner = [[1.0, 2.0, 0.72], [4.0, 9.0, 0.72], [4.0, 9.0, 0.72], [10.0, 2.0, 0.72]];
+    let sharp = trace(&corner, 14.0, 0.0, 95.0, &[]);
+    assert!(sharp.iter().filter(|p| p[0] == 4.0 && p[1] == 9.0).count() == 1);
+    let smooth = trace(&corner, 14.0, 90.0, 85.0, &[0.0; 4]);
+    assert!(smooth[0][0] == 1.0 && smooth[smooth.len() - 1][0] == 10.0);
+    assert!(smooth.iter().all(|p| p[1] < 9.0 && p[2].is_finite()));
+    let base = original();
+    assert!(pigment("#563845", &base) == "#563845");
+    assert!(flow(600.0, 400.0, &base, 64.0, 275.0) == [64.0, 275.0]);
+    let family = branch(&base, 0, 85, 3);
+    assert!(family.len() == 6 && family[0].seed == 601700417 && family[5].chaos == 85);
+    let child = &family[1];
+    assert!(child.medium == "Palette knife" && child.seed == 17348 && child.form == 2 && child.night);
+    assert!(child.json() == branch(&base, 0, 85, 3)[1].json());
+    assert!(pigment("#ec4520", child) == "#be893a");
+    let p = flow(600.0, 400.0, child, 64.0, 275.0);
+    assert!((p[0] - 69.73362841253488).abs() < 1e-9 && (p[1] - 262.4475079430435).abs() < 1e-9);
+    let next = branch(child, 1, 22, 3);
+    assert!(next[4].seed == 1430344562 && next[4].bend == -31 && next[4].hue == 24);
+    for medium in MEDIA {
+        let dot = mark(medium, "#112233", 2.0, 0, &[corner[0]], 0.0, 0.0, &[]);
+        assert!(dot.contains(medium) && dot.contains("\"guided\"") && !dot.contains("\"times\""));
+    }
+    for name in INSTRUMENTS {
+        let recipe =
+            instrument(name, 80.0, 100.0, ["#112233", "#778899", "#eeeeee", "#ef3210"], 6, true, 0.6);
+        assert!(recipe.contains(name) && recipe.contains("\"accent\":\"#ef3210\""));
+    }
+}

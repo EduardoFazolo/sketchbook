@@ -1,0 +1,38 @@
+// One stance from opposite viewpoints and a screen-space pressure test.
+use book::*;
+fn main() {
+    let b = mannequin::pose(mannequin::Spec::default());
+    let mark = paint::mark(
+        "Graphite",
+        "#314966",
+        5.0,
+        42,
+        &[[37.0, 41.0, 0.0], [62.0, 27.0, 1.0], [119.0, 36.0, 0.0]],
+        42.0,
+        86.0,
+        &[],
+    );
+    let layers = [
+        line(
+            "axis",
+            &[[-1.25, 0.0, 0.0], [1.25, 0.0, 0.0]],
+            2.0,
+            "#536579",
+            false,
+        ),
+        figures("figure", &[b], "mannequin"),
+        overlay("nib", "Pressure sample in margin", &[mark]),
+    ];
+    let blocks = [block(
+        "Standing mark",
+        "figure",
+        [-0.2, 0.0, -0.34],
+        [0.2, 1.8, 0.34],
+    )];
+    let angle = |a| camera::orbit([0.0, 0.9, 0.0], 4.0, a, 10.0, 33.0);
+    let shots = [
+        shot("front", "Three quarters", angle(48.0), &layers, &blocks),
+        shot("reverse", "Reverse", angle(-52.0), &layers, &blocks),
+    ];
+    println!("{}", book("Contact sheet", 960, 600, 1, &shots, &[]));
+}

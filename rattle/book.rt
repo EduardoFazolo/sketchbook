@@ -1,0 +1,189 @@
+// Composition is authored in Rattle. Keep marks local to layers so the viewer
+// can change a palette, move the camera or replace one design independently.
+use crate::camera::{Camera, Point};
+use crate::mannequin::Body;
+use crate::quote;
+use crate::timeline::actors;
+pub fn list(items: &[String]) -> String {
+    format!("[{}]", items.join(","))
+}
+pub fn figures(id: &str, bodies: &[Body], mode: &str) -> String {
+    format!(
+        r#"{{"id":{},"actors":{},"mode":{}}}"#,
+        quote(id),
+        actors(bodies),
+        quote(mode)
+    )
+}
+pub fn line(id: &str, points: &[Point], width: f64, color: &str, fill: bool) -> String {
+    format!(
+        r#"{{"id":{},"points":{:?},"width":{},"color":{},"fill":{}}}"#,
+        quote(id),
+        points,
+        width,
+        quote(color),
+        fill
+    )
+}
+pub fn overlay(id: &str, reason: &str, marks: &[String]) -> String {
+    format!(
+        r#"{{"id":{},"screenSpace":{},"marks":{}}}"#,
+        quote(id),
+        quote(reason),
+        list(marks)
+    )
+}
+pub fn plate(id: &str, reason: &str, original: &str, designs: &[(&str, String)]) -> String {
+    let options: Vec<String> = designs
+        .iter()
+        .map(|(name, ink)| format!(r#"{{"name":{},"instrument":{}}}"#, quote(name), ink))
+        .collect();
+    format!(
+        r#"{{"id":{},"screenSpace":{},"instrument":{},"designs":{}}}"#,
+        quote(id),
+        quote(reason),
+        original,
+        list(&options)
+    )
+}
+pub fn block(name: &str, layer: &str, lo: Point, hi: Point) -> String {
+    let plan = |p: Point| [p[0], p[2], p[1]];
+    format!(
+        r#"{{"name":{},"layer":{},"min":{:?},"max":{:?}}}"#,
+        quote(name),
+        quote(layer),
+        plan(lo),
+        plan(hi)
+    )
+}
+pub fn shot(id: &str, title: &str, c: Camera, layers: &[String], blocks: &[String]) -> String {
+    format!(
+        r#"{{"id":{},"title":{},"perspective":{{"camera":{},"limits":{{"x":[{},{}]}},"blocks":{}}},"layers":{}}}"#,
+        quote(id),
+        quote(title),
+        c.json(),
+        c.pos[0] - 0.4,
+        c.pos[0] + 0.4,
+        list(blocks),
+        list(layers)
+    )
+}
+pub fn palette(name: &str, colors: &[&str]) -> String {
+    let items: Vec<String> = colors.iter().map(|c| quote(c)).collect();
+    format!(r#"{{"name":{},"colors":{}}}"#, quote(name), list(&items))
+}
+pub fn book(
+    title: &str,
+    w: usize,
+    h: usize,
+    seed: i32,
+    shots: &[String],
+    palettes: &[String],
+) -> String {
+    format!(
+        r#"{{"format":"sketchbook/plates/1","profiles":{},"title":{},"width":{},"height":{},"seed":{},"shots":{},"palettes":{}}}"#,
+        crate::profile::json(),
+        quote(title),
+        w,
+        h,
+        seed,
+        list(shots),
+        list(palettes)
+    )
+}
+pub fn path(d: &str, color: &str, width: f64, part: &str) -> String {
+    let joint = if part.is_empty() {
+        String::new()
+    } else {
+        format!(r#","part":{}"#, quote(part))
+    };
+    format!(
+        r#"{{"d":{},"color":{},"width":{}{}}}"#,
+        quote(d),
+        quote(color),
+        width,
+        joint
+    )
+}
+pub fn study(
+    title: &str,
+    w: usize,
+    h: usize,
+    paper: &str,
+    paths: &[String],
+    rig: Option<&str>,
+) -> String {
+    let field = match rig {
+        Some(v) => format!(r#","rig":{}"#, v),
+        None => String::new(),
+    };
+    format!(
+        r#"{{"format":"sketchbook/paths/1","title":{},"width":{},"height":{},"paper":{},"strokes":{}{}}}"#,
+        quote(title),
+        w,
+        h,
+        quote(paper),
+        list(paths),
+        field
+    )
+}
+
+// Add optional print and editor metadata without changing the rig's channels.
+pub fn path_options(mut path: String, keep: bool, fixed: bool, forms: &[usize]) -> String {
+    assert_eq!(path.pop(), Some('}'));
+    path.push_str(&format!(r#","keep":{},"fixed":{}"#, keep, fixed));
+    if !forms.is_empty() {
+        path.push_str(&format!(r#","forms":{:?}"#, forms));
+    }
+    path.push('}');
+    path
+}
+pub fn variants(mut study: String, forms: &[&str], parts: &[(&str, &str, &[usize])]) -> String {
+    assert_eq!(study.pop(), Some('}'));
+    if !forms.is_empty() {
+        let names: Vec<String> = forms.iter().map(|s| quote(s)).collect();
+        study.push_str(&format!(r#","forms":{}"#, list(&names)));
+    }
+    let labels: Vec<String> = parts
+        .iter()
+        .map(|(id, label, indices)| format!(r#"[{},{},{:?}]"#, quote(id), quote(label), indices))
+        .collect();
+    study.push_str(&format!(r#","labels":{}}}"#, list(&labels)));
+    study
+}
+
+// Sweep a loaded brush along an SVG path. Passes build from masses to accents.
+pub fn brush(
+    d: &str, color: &str, width: f64, tip: &str, load: f64, dry: f64,
+    mix: f64, variation: f64, pass: usize,
+) -> String {
+    tufts(path(d, color, width, ""), tip, load, dry, mix, variation, pass, &[])
+}
+
+// Custom tip densities run across the gesture, from one edge to the other.
+pub fn tufts(
+    mut path: String, tip: &str, load: f64, dry: f64, mix: f64,
+    variation: f64, pass: usize, profile: &[f64],
+) -> String {
+    assert_eq!(path.pop(), Some('}'));
+    let extra = if profile.is_empty() { String::new() } else { format!(r#","profile":{:?}"#, profile) };
+    path.push_str(&format!(
+        r#","brush":{{"tip":{},"load":{},"dry":{},"mix":{},"variation":{}{}}},"pass":{}}}"#,
+        quote(tip), load, dry, mix, variation, extra, pass
+    ));
+    path
+}
+
+// Map marks use the source width for symbol size.
+pub fn map_brush(mut stroke: String, density: f64, perspective: f64, ink: f64) -> String {
+    let start = stroke.find(r#""brush":{"#).expect("map_brush requires a brush") + 9;
+    stroke.insert_str(start, &format!(r#""density":{},"perspective":{},"ink":{},"#, density, perspective, ink));
+    stroke
+}
+
+// Save an engine painting preset with an editable study or baked recipe.
+pub fn styled(mut study: String, style: &str) -> String {
+    assert_eq!(study.pop(), Some('}'));
+    study.push_str(&format!(r#","artStyle":{}}}"#, quote(style)));
+    study
+}

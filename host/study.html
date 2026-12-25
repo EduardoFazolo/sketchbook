@@ -1,0 +1,762 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Brush study</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        color-scheme: light dark;
+        --teal-50: oklch(98.4% 0.014 180.72);
+        --teal-100: oklch(95.3% 0.051 180.801);
+        --teal-200: oklch(91% 0.096 180.426);
+        --teal-300: oklch(85.5% 0.138 181.071);
+        --teal-400: oklch(77.7% 0.152 181.912);
+        --teal-500: oklch(70.4% 0.14 182.503);
+        --teal-600: oklch(60% 0.118 184.704);
+        --teal-700: oklch(51.1% 0.096 186.391);
+        --teal-800: oklch(43.7% 0.078 188.216);
+        --teal-900: oklch(38.6% 0.063 188.416);
+        --teal-950: oklch(27.7% 0.046 192.524);
+        --ink: var(--foreground, light-dark(var(--teal-950), var(--teal-50)));
+        --rule: color-mix(in srgb, var(--ink) 20%, transparent);
+        --active: light-dark(var(--teal-700), var(--teal-300));
+      }
+      body {
+        margin: 0;
+        color: var(--ink);
+        font:
+          14px/1.4 'Avenir Next',
+          var(--font-sans, system-ui),
+          sans-serif;
+      }
+      main {
+        max-width: 930px;
+        margin: auto;
+        padding-block: 6px;
+      }
+      header,
+      footer,
+      .row,
+      .label {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      header {
+        padding: 0 36px 10px 0;
+      }
+      h1 {
+        font:
+          italic 27px/1.1 Georgia,
+          serif;
+        margin: 0 auto 0 0;
+      }
+      button,
+      input {
+        cursor: pointer;
+        color: inherit;
+        font: inherit;
+        touch-action: manipulation;
+      }
+      button {
+        background: transparent;
+        border: 1px solid var(--rule);
+        border-radius: 5px;
+        padding: 5px 9px;
+        font-size: 13px;
+      }
+      button:disabled {
+        cursor: default;
+        opacity: 0.42;
+      }
+      button:focus-visible,
+      input:focus-visible {
+        outline: 2px solid var(--active);
+        outline-offset: 2px;
+      }
+      button:hover:enabled {
+        border-color: var(--active);
+      }
+      canvas {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+      #brushes canvas {
+        margin-bottom: 5px;
+        border-radius: 3px;
+      }
+      .workspace {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) clamp(184px, 28%, 244px);
+        gap: 18px;
+      }
+      #art {
+        cursor: crosshair;
+        touch-action: none;
+        user-select: none;
+        border-radius: 4px;
+      }
+      footer {
+        margin-top: 9px;
+        justify-content: space-between;
+        font-size: 12px;
+      }
+      footer span {
+        max-width: 65%;
+        text-wrap: balance;
+        opacity: 0.82;
+      }
+      aside {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 9px;
+      }
+      .label {
+        justify-content: space-between;
+        font-weight: 550;
+      }
+      output {
+        font: 12px var(--font-mono, monospace);
+        font-variant-numeric: tabular-nums;
+        color: var(--active);
+      }
+      input[type='range'] {
+        display: block;
+        width: 100%;
+        margin: 1px 0 0;
+        height: 21px;
+        accent-color: var(--active);
+        touch-action: pan-y;
+      }
+      #sample {
+        margin-top: 6px;
+        border-radius: 4px;
+      }
+      #colors {
+        justify-content: space-between;
+        margin: 8px 3px 4px;
+        gap: 4px;
+      }
+      #colors button,
+      input[type='color'] {
+        width: 24px;
+        height: 24px;
+        border: 1px solid var(--rule);
+        border-radius: 50%;
+        padding: 0;
+      }
+      #colors [aria-pressed='true'] {
+        outline: 2px solid var(--active);
+        outline-offset: 2px;
+      }
+      input[type='color'] {
+        overflow: hidden;
+        background: conic-gradient(#bc5042, #f2cb6e, #5fa66f, #4485ca, #965b93, #bc5042);
+      }
+      input[type='color']::-webkit-color-swatch-wrapper {
+        padding: 5px;
+      }
+      input[type='color']::-webkit-color-swatch {
+        border: 1px solid var(--rule);
+        border-radius: 50%;
+      }
+      #colors button:first-child {
+        background: linear-gradient(125deg, var(--original) 47%, var(--pigment) 48%);
+      }
+      #settings {
+        display: grid;
+        gap: 9px;
+      }
+
+      [hidden] {
+        display: none !important;
+      }
+      select,
+      textarea {
+        background: var(--background, Canvas);
+        color: inherit;
+        border: 1px solid var(--rule);
+        border-radius: 5px;
+        font: inherit;
+        font-size: 13px;
+        padding: 5px;
+        max-width: 100%;
+        min-width: 0;
+      }
+      button,
+      select {
+        white-space: nowrap;
+      }
+      header {
+        gap: 6px;
+      }
+      #star[aria-pressed='true'] {
+        color: var(--active);
+        border-color: var(--active);
+      }
+      .workspace {
+        grid-template-columns: minmax(0, 1fr) clamp(206px, 31%, 265px);
+        gap: 16px;
+      }
+      aside {
+        justify-content: start;
+        gap: 10px;
+        min-width: 0;
+      }
+      .tabs {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 3px;
+        border-bottom: 1px solid var(--rule);
+      }
+      .tabs button {
+        border: 0;
+        border-radius: 0;
+        border-bottom: 2px solid transparent;
+        padding: 5px;
+      }
+      .tabs [aria-pressed='true'] {
+        color: var(--active);
+        border-color: var(--active);
+        font-weight: bold;
+      }
+      #brushes {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 3px;
+      }
+      #brushes button {
+        padding: 2px;
+        border: 1px solid transparent;
+        font-size: 10px;
+      }
+      #brushes canvas {
+        margin-bottom: 2px;
+      }
+      #brushes button:hover {
+        border-color: var(--rule);
+      }
+      #brushes button[aria-pressed='true'] {
+        border-color: var(--active);
+        color: var(--active);
+      }
+      #tuning,
+      #rack {
+        display: grid;
+        gap: 5px;
+      }
+      #settings,
+      .dials {
+        display: grid;
+        gap: 3px;
+      }
+      #medium {
+        flex: 1;
+      }
+      #sample {
+        width: 34%;
+        margin: 0;
+      }
+      #night {
+        accent-color: var(--active);
+      }
+      .label {
+        font-size: 13px;
+      }
+      input[type='range'] {
+        height: 17px;
+        margin: 0;
+      }
+      #colors button,
+      input[type='color'] {
+        width: 21px;
+        height: 21px;
+      }
+      .actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin: 14px 0 8px;
+      }
+      #generation {
+        font:
+          italic 20px Georgia,
+          serif;
+        margin-right: auto;
+      }
+      #grow {
+        background: var(--active);
+        color: light-dark(var(--teal-50), var(--teal-950));
+        font-weight: 650;
+        padding: 6px 11px;
+      }
+      .tiles {
+        display: grid;
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+        gap: 7px;
+      }
+      .tiles button {
+        border: 0;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-size: 12px;
+        padding: 3px 3px 5px;
+        border-radius: 4px;
+        text-align: left;
+      }
+      .tiles canvas {
+        margin-bottom: 5px;
+        border-radius: 3px;
+      }
+      .tiles button[aria-pressed='true'],
+      .tiles button:hover {
+        box-shadow: inset 0 0 0 2px var(--active);
+        color: var(--active);
+      }
+      #favorites {
+        margin-top: 14px;
+        border-top: 1px solid var(--rule);
+        padding-top: 10px;
+      }
+      #shelf {
+        margin-top: 6px;
+      }
+      #transfer {
+        padding-block: 10px;
+      }
+      textarea {
+        width: 100%;
+        height: 70px;
+        font-family: monospace;
+      }
+      #message {
+        color: var(--active);
+      }
+      footer {
+        margin-top: 6px;
+        justify-content: start;
+        gap: 6px;
+      }
+      footer button {
+        font-size: 12px;
+        padding: 4px 7px;
+      }
+      #count {
+        margin-right: auto;
+      }
+      @media (min-width: 800px) {
+        .dials,
+        #settings {
+          gap: 10px;
+        }
+        #tuning,
+        #rack {
+          gap: 12px;
+        }
+        #brushes button {
+          font-size: 12px;
+        }
+      }
+      @media (max-width: 640px) {
+        header {
+          gap: 4px;
+          padding-right: 29px;
+        }
+        h1 {
+          font-size: clamp(16px, 4.8vw, 23px);
+        }
+        button,
+        select,
+        footer button {
+          font-size: 12px;
+          padding: 4px 6px;
+        }
+        .workspace {
+          display: flex;
+          flex-direction: column;
+          gap: 8px;
+        }
+        .dials,
+        #settings {
+          grid-template-columns: 1fr 1fr;
+          gap: 6px 14px;
+        }
+        .label {
+          font-size: 12px;
+        }
+        #tuning {
+          gap: 7px;
+        }
+        #brushes {
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+        }
+        #sample {
+          width: 90px;
+        }
+        .tiles {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 3px;
+        }
+        #generation {
+          font-size: 16px;
+        }
+        .actions {
+          gap: 4px;
+        }
+        #grow {
+          padding: 5px 7px;
+        }
+        #count {
+          font-size: 10px;
+        }
+        #colors {
+          justify-content: start;
+          gap: 12px;
+        }
+        #colorName {
+          margin-left: auto;
+        }
+        #rack {
+          gap: 7px;
+        }
+      }
+      @media (max-width: 400px) {
+        #generation {
+          flex-basis: 100%;
+        }
+        #count {
+          display: none;
+        }
+        footer {
+          justify-content: space-between;
+        }
+      }
+
+      #stage {
+        position: relative;
+      }
+      #handles {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+        overflow: hidden;
+        user-select: none;
+      }
+      #handles [data-id] {
+        cursor: grab;
+      }
+      #handles:active [data-id] {
+        cursor: grabbing;
+      }
+      .rigged .tabs {
+        grid-template-columns: repeat(3, 1fr);
+      }
+      #posePanel {
+        display: grid;
+        gap: 11px;
+      }
+      #posePanel p {
+        margin: 0;
+        font-size: 13px;
+        opacity: 0.85;
+      }
+      .poseRow {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      #posePanel input[type='checkbox'],
+      #guide input {
+        accent-color: var(--active);
+      }
+      #posePanel .label {
+        font-weight: 500;
+      }
+      #rigSliders {
+        display: grid;
+        gap: 5px;
+      }
+      #rigSliders select {
+        width: 100%;
+      }
+      #regions {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 4px;
+      }
+      #regions button[aria-pressed='true'],
+      #presets button[aria-pressed='true'] {
+        color: var(--active);
+        border-color: var(--active);
+        background: color-mix(in srgb, var(--active) 9%, transparent);
+      }
+      #poseFooter,
+      #posePanel {
+        font-size: 13px;
+      }
+      #guide {
+        margin-right: auto;
+      }
+      #motionBar {
+        margin: 12px 0 6px;
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        flex-wrap: wrap;
+        border-top: 1px solid var(--rule);
+        padding-top: 12px;
+      }
+      #motionBar input {
+        flex: 1;
+        min-width: 85px;
+      }
+      #playClip {
+        background: var(--active);
+        color: light-dark(var(--teal-50), var(--teal-950));
+        font-weight: 650;
+        min-width: 76px;
+      }
+      #motionTime {
+        min-width: 48px;
+      }
+      #presets {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 7px;
+        margin-top: 11px;
+      }
+      #presets button {
+        font-size: 12px;
+        padding: 3px 3px 4px;
+      }
+      #presets canvas {
+        border-radius: 3px;
+        margin-bottom: 4px;
+      }
+      #poseFooter {
+        margin-top: 8px;
+      }
+      #poseFooter button {
+        font-size: 12px;
+      }
+      #poseStatus {
+        font-size: 12px;
+        min-height: 1.4em;
+        opacity: 0.8;
+      }
+      @media (max-width: 640px) {
+        #regions {
+          grid-template-columns: repeat(4, 1fr);
+        }
+        #rigSliders {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 8px 12px;
+        }
+        #posePanel {
+          gap: 7px;
+        }
+        #motionBar {
+          gap: 5px;
+        }
+        #motionTime {
+          min-width: 38px;
+          font-size: 11px;
+        }
+        #presets {
+          gap: 3px;
+        }
+        #presets button {
+          font-size: 11px;
+        }
+      }
+      @media (max-width: 400px) {
+        #accents label {
+          flex-basis: 100%;
+        }
+        #poseFooter {
+          gap: 3px;
+          font-size: 11px;
+        }
+        #poseFooter button {
+          padding: 4px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1></h1>
+        <button id="reset" title="Restore the source look and keep your lines">Original</button>
+        <button id="star" title="Keep a copy in this session">☆ Keep</button>
+        <button id="recipe" aria-expanded="false" aria-controls="transfer">Recipe</button>
+      </header>
+      <div id="transfer" hidden>
+        <label
+          >Copy to save, or paste a saved recipe here.<textarea id="code" spellcheck="false"></textarea>
+        </label>
+        <button id="restore">Load recipe</button> <span role="status" id="message"></span>
+      </div>
+      <div class="workspace">
+        <div>
+          <div id="stage">
+            <canvas id="art" aria-label="Draw here to add lines"></canvas>
+            <svg id="handles" hidden aria-label="Pose controls"></svg>
+          </div>
+          <div class="poseRow" id="poseFooter" hidden>
+            <label><input id="dots" type="checkbox" checked /> Handles</label>
+            <label id="guide"><input id="bones" type="checkbox" /> Bones</label>
+            <button id="undoPose" disabled>Undo pose</button>
+            <button id="rest">Reset pose</button>
+          </div>
+          <footer id="paintFooter">
+            <output id="count"></output>
+            <button id="undo" disabled>Undo line</button>
+            <button id="hide">Hide artwork</button>
+          </footer>
+        </div>
+        <aside>
+          <nav class="tabs">
+            <button hidden id="poseTab">Pose</button>
+            <button id="explore" aria-pressed="true">Explore</button
+            ><button id="tools" aria-pressed="false">Brushes</button>
+          </nav>
+          <section id="posePanel" hidden>
+            <p>Drag the dots to move the body, head, paws and tails.</p>
+            <nav id="regions"></nav>
+            <div id="rigSliders"></div>
+            <div class="poseRow">
+              <label><input type="checkbox" id="pinFeet" /> Plant paws</label>
+            </div>
+            <output id="poseStatus"></output>
+          </section>
+          <label class="row">Art style
+            <select id="artStyle" style="flex: 1"><option value="">Original</option></select>
+          </label>
+          <div class="row" id="brushChoice">
+            <select id="medium" aria-label="Brush for every line"></select
+            ><canvas id="sample" width="480" height="132" aria-label="Live brush sample"></canvas>
+          </div>
+          <div class="dials" id="bristles" hidden>
+            <label hidden><span class="label">Density<output for="density"></output></span><input type="range" id="density" /></label>
+            <label hidden><span class="label">Ink weight<output for="ink"></output></span><input type="range" id="ink" /></label>
+            <label hidden><span class="label">Perspective<output for="perspective"></output></span><input type="range" id="perspective" /></label>
+            <label><span class="label">Paint load<output for="load"></output></span><input type="range" id="load" /></label>
+            <label><span class="label">Dryness<output for="dry"></output></span><input type="range" id="dry" /></label>
+            <label><span class="label">Color pickup<output for="mix"></output></span><input type="range" id="mix" /></label>
+            <label><span class="label">Variation<output for="variation"></output></span><input type="range" id="variation" /></label>
+          </div>
+          <section id="tuning">
+            <div class="dials">
+              <label
+                ><span class="label">Hue<output for="hue"></output></span><input type="range" id="hue"
+              /></label>
+              <label title="Draw colors toward one hue"
+                ><span class="label">Harmony<output for="harmony"></output></span
+                ><input type="range" id="harmony"
+              /></label>
+              <label
+                ><span class="label">Bend<output for="bend"></output></span><input type="range" id="bend"
+              /></label>
+              <label
+                ><span class="label">Twist<output for="twist"></output></span><input type="range" id="twist"
+              /></label>
+              <label
+                ><span class="label">Abstraction<output for="abstraction"></output></span
+                ><input type="range" id="abstraction"
+              /></label>
+              <label
+                ><span class="label">Detail<output for="detail"></output></span
+                ><input type="range" id="detail"
+              /></label>
+              <label
+                ><span class="label">Soft edges<output for="bleed"></output></span
+                ><input type="range" id="bleed"
+              /></label>
+              <label
+                ><span class="label">Chaos<output for="chaos"></output></span><input type="range" id="chaos"
+              /></label>
+            </div>
+            <div class="row">
+              <label class="row"><input id="night" type="checkbox" /> Night</label
+              ><select id="form" aria-label="Design" style="margin-left: auto"></select>
+            </div>
+          </section>
+          <section id="rack" hidden>
+            <nav id="brushes" aria-label="Change brush for all lines"></nav>
+            <div id="settings">
+              <label
+                ><span class="label">Size<output for="size"></output></span><input type="range" id="size"
+              /></label>
+              <label
+                ><span class="label">Smoothing<output for="smoothing"></output></span
+                ><input type="range" id="smoothing"
+              /></label>
+              <label
+                ><span class="label">Pressure<output for="dynamics"></output></span
+                ><input type="range" id="dynamics"
+              /></label>
+              <label
+                ><span class="label">Color fills<output for="fills"></output></span
+                ><input type="range" id="fills"
+              /></label>
+            </div>
+            <div>
+              <div class="label">Line color <output id="colorName"></output></div>
+              <div class="row" id="colors">
+                <input type="color" id="custom" aria-label="Custom line color" title="Custom line color" />
+              </div>
+            </div>
+          </section>
+        </aside>
+      </div>
+      <div id="motion" hidden>
+        <div id="motionBar">
+          <button id="playClip">▶ Play</button>
+          <select id="clip" aria-label="Movement"></select>
+          <input id="scrub" aria-label="Motion position" type="range" min="0" max="1000" value="0" />
+          <output id="motionTime"></output>
+        </div>
+        <div class="poseRow" id="accents" hidden>
+          <label style="margin-right: auto"
+            ><input type="checkbox" id="accentOn" checked /> Motion accents</label
+          >
+          <button id="fast">Smear</button><button id="contact">Contact</button
+          ><button id="recover">Recovery</button>
+        </div>
+        <nav id="presets" aria-label="Pose presets"></nav>
+      </div>
+      <div class="actions" id="batchActions">
+        <span id="generation"></span>
+        <button id="back" title="Restore the last round and its selection">← Back</button>
+        <button id="parent" title="View the drawing these variations came from">Parent</button>
+        <select id="spread" aria-label="How far to vary the next round">
+          <option value="22">Subtle</option>
+          <option value="52">Medium</option>
+          <option value="85" selected>Bold</option>
+          <option value="100">Wild</option>
+        </select>
+        <button id="grow">Make 6 from this</button>
+      </div>
+      <nav class="tiles" id="choices" aria-label="Pick a variation"></nav>
+      <section id="favorites" hidden>
+        Favorites in this session
+        <nav class="tiles" id="shelf"></nav>
+      </section>
+    </main>
+    <script type="module">
+      /* BUILD */
+    </script>
+  </body>
+</html>

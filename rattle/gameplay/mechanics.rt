@@ -1,0 +1,273 @@
+// Metres, +Y up. Keep support constraints independent of the camera and FX.
+use crate::mannequin::*;
+
+fn yaw([x, y, z]: P, angle: f64) -> P {
+    let (s, c) = angle.to_radians().sin_cos();
+    [c * x + s * z, y, c * z - s * x]
+}
+
+#[derive(Clone, Copy)]
+pub struct Foot {
+    pub ankle: P,
+    pub heel: P,
+    pub toe: P,
+}
+pub fn foot(b: Body, side: usize) -> Foot {
+    let i = shoulder(side) + 6;
+    Foot {
+        ankle: b.p[i],
+        heel: b.p[i + 1],
+        toe: b.p[i + 2],
+    }
+}
+impl Foot {
+    // Pivot a flat sole about its ball, preserving the whole foot triangle.
+    pub fn pivot(self, pitch: f64, twist: f64) -> Foot {
+        let d = direction(self.heel, self.toe);
+        let (s, c) = pitch.to_radians().sin_cos();
+        let flat = unit([d[0], 0., d[2]]);
+        let rotate = |p: P| {
+            let v = sub(p, self.toe);
+            let a = dot(v, flat);
+            let mut q = offset(v, flat, (c - 1.) * a + s * v[1]);
+            q[1] = c * v[1] - s * a;
+            offset(self.toe, yaw(q, twist), 1.)
+        };
+        Foot {
+            ankle: rotate(self.ankle),
+            heel: rotate(self.heel),
+            toe: self.toe,
+        }
+    }
+    // Blend level floor marks with a rigid sole, never shrink through a turn.
+    pub fn step(self, end: Foot, t: f64, clearance: f64) -> Foot {
+        if t <= 0. {
+            return self;
+        }
+        if t >= 1. {
+            return end;
+        }
+        let a = direction(self.heel, self.toe);
+        let b = direction(end.heel, end.toe);
+        let angle = cross(a, b)[1].atan2(dot(a, b)).to_degrees();
+        let k = smooth(t);
+        let toe = offset(
+            lerp(self.toe, end.toe, k),
+            [0., 1., 0.],
+            clearance * 4. * k * (1. - k),
+        );
+        let carry = |p: P, q: P| {
+            offset(
+                toe,
+                lerp(
+                    yaw(sub(p, self.toe), angle * k),
+                    yaw(sub(q, end.toe), angle * (k - 1.)),
+                    k,
+                ),
+                1.,
+            )
+        };
+        Foot {
+            toe,
+            heel: carry(self.heel, end.heel),
+            ankle: carry(self.ankle, end.ankle),
+        }
+    }
+}
+
+// Lower the pelvis to the common reachable height before solving either knee.
+// None leaves a free leg (kick, chamber or flight). Impossible marks surface
+// as an ankle error instead of stretching a bone.
+pub fn support(mut b: Body, marks: [Option<Foot>; 2]) -> Body {
+    let l = legs(&b) * b.scale;
+    let mut dy: f64 = 0.;
+    for s in [L, R] {
+        if let Some(mark) = marks[s] {
+            let d = sub(b.p[shoulder(s) + 4], mark.ankle);
+            let rise = ((0.89 * l).powi(2) - d[0] * d[0] - d[2] * d[2])
+                .max(0.)
+                .sqrt();
+            dy = dy.min(rise - d[1]);
+        }
+    }
+    b = lift(b, dy);
+    for s in [L, R] {
+        if let Some(mark) = marks[s] {
+            let i = shoulder(s) + 4;
+            let thigh = sub(b.p[i + 1], b.p[i]);
+            let axis = direction(b.p[i], b.p[i + 2]);
+            let bend = cross(thigh, axis);
+            let pole = if dot(bend, bend) < 1e-10 {
+                cross(b.up, b.hip_right)
+            } else {
+                perpendicular(thigh, axis)
+            };
+            let (knee, ankle) = solve(b.p[i], Chain::To(mark.ankle, pole), 0.45 * l, 0.44 * l);
+            b.p[i + 1] = knee;
+            b.p[i + 2] = ankle;
+            let miss = sub(ankle, mark.ankle);
+            b.p[i + 3] = offset(mark.heel, miss, 1.);
+            b.p[i + 4] = offset(mark.toe, miss, 1.);
+            b.errors[2 * s + 1] = dist(ankle, mark.ankle);
+        }
+    }
+    b
+}
+
+// Independent load curves: travel XYZ, pelvis, ribs, forward lean, gaze,
+// back heel. Turns in degrees. The facing vector defines the attack lane.
+pub fn drive(b: Body, facing: P, rear: usize, mut marks: [Option<Foot>; 2], d: [f64; 8]) -> Body {
+    let [dx, dy, dz, hips, ribs, lean, head, heel] = d;
+    let axis = unit([facing[0], 0., facing[2]]);
+    let (s, c) = lean.to_radians().sin_cos();
+    let bend = |v: P| {
+        let a = dot(axis, v);
+        let mut q = offset(v, axis, (c - 1.) * a + s * v[1]);
+        q[1] = c * v[1] - s * a;
+        q
+    };
+    let arm = |i: usize| {
+        let aim = |j: usize| yaw(direction(b.p[j], b.p[j + 1]), ribs * 0.55);
+        Chain::Bend(aim(i), aim(i + 1))
+    };
+    let leg = |i: usize| Chain::Bend(sub(b.p[i + 1], b.p[i]), sub(b.p[i + 2], b.p[i + 1]));
+    let pose = pose(Spec {
+        at: Some(offset(b.p[0], [dx, dy, dz], 1.)),
+        scale: b.scale,
+        build: b.build,
+        arms: arms(&b),
+        legs: legs(&b),
+        up: bend(b.up),
+        face: bend(yaw(b.front, ribs)),
+        hips: Some(bend(yaw(cross(b.up, b.hip_right), hips))),
+        look: Some(yaw(b.look, head)),
+        la: arm(7),
+        ra: arm(16),
+        ll: leg(11),
+        rl: leg(20),
+        lt: Some(sub(b.p[15], b.p[14])),
+        rt: Some(sub(b.p[24], b.p[23])),
+    });
+    marks[rear] = marks[rear].map(|m| m.pivot(heel, hips * 0.6));
+    support(pose, marks)
+}
+
+// Grounded transfer. The next swing cannot start until the first has landed.
+pub fn shuffle(b: Body, start: Body, end: Body, first: usize, t: f64, height: f64) -> Body {
+    assert!(first <= R && height >= 0.);
+    let mark = |s| {
+        Some(foot(start, s).step(
+            foot(end, s),
+            2. * t - if s == first { 0. } else { 1. },
+            height,
+        ))
+    };
+    support(b, [mark(L), mark(R)])
+}
+
+// The target is the end of the fist, not the wrist or a grip centre.
+pub fn strike(mut b: Body, side: usize, target: P, pole: P, amount: f64) -> Body {
+    let i = shoulder(side);
+    if amount <= 0. {
+        return b;
+    }
+    let to = lerp(b.p[i + 3], target, amount.clamp(0., 1.));
+    let (elbow, tip) = solve(
+        b.p[i],
+        Chain::To(to, pole),
+        dist(b.p[i], b.p[i + 1]),
+        dist(b.p[i + 1], b.p[i + 3]),
+    );
+    b.p[i + 1] = elbow;
+    b.p[i + 2] = offset(tip, direction(tip, elbow), 0.105 * b.scale);
+    b.p[i + 3] = tip;
+    b.errors[2 * side] = dist(tip, to);
+    b
+}
+
+// Body timing shares the drawing exposure sheet. The pelvis leads by part of
+// the approach. Keep contact through hit stop and crush, then release the arm.
+pub struct Transfer {
+    pub coil: f64,
+    pub push: f64,
+    pub contact: f64,
+    pub recoil: f64,
+    pub fold: f64,
+}
+pub fn transfer(keys: &crate::motion::ImpactKeys, frame: i32) -> Transfer {
+    use crate::motion::{sample_impact, ImpactControls};
+    let at = |f| sample_impact(keys, f, ImpactControls::default());
+    let s = at(frame as f64);
+    let ease = |x: f64| smooth(x.clamp(0., 1.));
+    let hips = at(frame as f64 + keys.attack as f64 * 0.4).travel;
+    let release = ease((s.t - keys.crush) as f64 / (keys.release - keys.crush) as f64);
+    Transfer {
+        coil: s.load * (1. - hips),
+        push: hips * (1. - ease(s.t as f64 / keys.settle as f64)),
+        contact: s.travel * (1. - release),
+        recoil: s.response,
+        fold: s.compression,
+    }
+}
+
+// A repeatable default for two grounded guards. Stage the actors in range.
+// This preset drives a rear straight and its receiver from one impact chart.
+// For a different action keep the timing and replace these channel curves.
+pub fn body_shot(
+    guard: Body,
+    receiver: Body,
+    rear: usize,
+    keys: &crate::motion::ImpactKeys,
+    frame: i32,
+) -> [Body; 2] {
+    let t = transfer(keys, frame);
+    if t.coil + t.push + t.contact + t.recoil + t.fold == 0. {
+        return [guard, receiver];
+    }
+    let delta = sub(receiver.p[0], guard.p[0]);
+    let lane = unit([delta[0], 0., delta[2]]);
+    let side = if rear == R { 1. } else { -1. };
+    let feet = |b| [Some(foot(b, L)), Some(foot(b, R))];
+    let travel = guard.scale * (0.12 * t.push - 0.05 * t.coil);
+    let attacker = drive(
+        guard,
+        lane,
+        rear,
+        feet(guard),
+        [
+            lane[0] * travel,
+            -guard.scale * (0.066 * t.coil + 0.018 * t.push),
+            lane[2] * travel,
+            side * (26. * t.push - 13. * t.coil),
+            side * (32. * t.contact - 17. * t.coil),
+            7. * t.push,
+            -side * 4. * t.contact,
+            22. * t.push,
+        ],
+    );
+    let yield_m = receiver.scale * 0.098 * t.recoil;
+    let other = drive(
+        receiver,
+        sub([0.; 3], lane),
+        rear,
+        feet(receiver),
+        [
+            lane[0] * yield_m,
+            -receiver.scale * 0.069 * t.recoil,
+            lane[2] * yield_m,
+            -side * 6. * t.recoil,
+            -side * 14. * t.fold,
+            14. * t.recoil - 16. * t.fold,
+            side * 10. * t.fold,
+            0.,
+        ],
+    );
+    let i = shoulder(rear);
+    let guard_pole = sub(attacker.p[i + 1], attacker.p[i]);
+    let pole = lerp(
+        guard_pole,
+        offset([0., -1., 0.], attacker.right, 0.45 * side),
+        t.contact,
+    );
+    [strike(attacker, rear, other.p[2], pole, t.contact), other]
+}

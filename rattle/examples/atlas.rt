@@ -1,0 +1,18 @@
+// Map strokes use drawing units. Close a path for a region or leave it open for a route.
+fn main() {
+    use book::*;
+    let mark = |d: &str, tint: &str, width: f64, tip: &str| {
+        brush(d, tint, width, tip, 1., 0.16, 0., 0.55, 1)
+    };
+    let bank = "M42 96 L174 35 344 48 416 95 398 135 471 236 369 283 318 259 265 317 82 279 54 213 91 169 Z";
+    let paths = [
+        mark("M0 0H512V360H0Z", "#768886", 54., "sea"),
+        mark(bank, "#baa787", 78., "relief"),
+        mark(bank, "#292526", 16., "coast"),
+        mark("M112 116Q193 67 331 119", "#937555", 55., "mountains"),
+        mark("M218 113C147 179 346 138 280 301", "#304b52", 8., "river"),
+        map_brush(mark("M105 164L166 147 198 238 114 228Z", "#65754c", 24., "forest"), 0.65, 0.4, 0.5),
+        mark("M321 175h1", "#7b3723", 39., "settlement"),
+    ];
+    println!("{}", styled(study("Map study", 512, 360, "#faf1d5", &paths, None), "old-kingdom"));
+}

@@ -1,0 +1,12 @@
+fn main() {
+    let shape = cel::ribbon(
+        [[80.0, 300.0], [210.0, 20.0], [340.0, 380.0], [550.0, 60.0]],
+        &[0.0, 38.0, 12.0, 0.0],
+        64,
+    );
+    let stroke = book::path(&cel::contour(&shape, true), "#1e3457", 0.0, "");
+    println!(
+        "{}",
+        book::study("Nib", 640, 360, "#fffbed", &[stroke], None)
+    );
+}

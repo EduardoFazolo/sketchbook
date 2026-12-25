@@ -1,0 +1,17 @@
+// Soft light over still water. Move the moon, then keep its reflection below the horizon.
+fn main() {
+    let strokes = [
+        book::path("M0 0H512V512H0Z", "#1d1b4b", 0., ""),
+        book::brush("M-60 300H572", "#8a6cc4", 260., "mist", 0.75, 0.1, 0., 0., 1),
+        book::brush("M-60 306H572", "#f3a6d0", 90., "mist", 0.7, 0.2, 0., 0., 1),
+        book::path("M0 306H512V512H0Z", "#2c2a68", 0., ""),
+        book::brush("M-60 306H572", "#c98fd0", 120., "mist", 0.6, 0.2, 0., 0., 1),
+        book::brush("M0 312H512V512H0Z", "#9f9bea", 24., "ripple", 0.5, 0.5, 0., 0.6, 2),
+        book::path("M200 150a56 56 0 1 0 112 0a56 56 0 1 0 -112 0", "#ffe9f3", 0., ""),
+        book::brush("M256 150l1 0", "#ffb8e6", 400., "glow", 0.5, 0.2, 0., 0., 2),
+        book::brush("M222 312H290L330 512H182Z", "#ffe3f1", 15., "ripple", 0.9, 0.2, 0., 0.4, 3),
+        book::brush("M256 330V500", "#ffb8e6", 150., "glow", 0.3, 0.2, 0., 0.2, 3),
+        book::brush("M-20 210Q180 20 540 90", "#ffffff", 150., "glitter", 0.7, 0.3, 0., 0.7, 3),
+    ];
+    println!("{}", book::study("Moonwater", 512, 512, "#1d1b4b", &strokes, None));
+}

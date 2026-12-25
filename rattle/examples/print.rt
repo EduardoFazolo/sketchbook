@@ -1,0 +1,19 @@
+// A single square print. Change the paper, inks and paths, in painting order.
+// Width zero fills a shape. Positive widths use the chosen brush medium.
+fn main() {
+    let paper = "#f7ead0";
+    let ink = "#16394a";
+    let sun = "#ed603d";
+    let mist = "#70a9a3";
+    let mut paths = vec![
+        book::path("M218 194 a90 90 0 1 0 180 0 a90 90 0 1 0 -180 0", sun, 0., ""),
+        book::path("M0 193 Q110 210 195 271 T512 254 V512 H0 Z", mist, 0., ""),
+        book::path("M0 361 C240 368 327 177 512 158 V512 H0 Z", ink, 0., ""),
+    ];
+    for i in 0..9 {
+        let y = 377 + i * 16;
+        let d = format!("M-5 {y} c240 7 327 -184 522 -203");
+        paths.push(book::path(&d, paper, 3. + i as f64 * 0.6, ""));
+    }
+    println!("{}", book::study("Ridgeline", 512, 512, paper, &paths, None));
+}

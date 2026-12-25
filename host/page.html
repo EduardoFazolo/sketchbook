@@ -1,0 +1,726 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Sketchbook</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font:
+          14px/1.4 'Avenir Next',
+          system-ui,
+          sans-serif;
+        color: var(--foreground, #282722);
+      }
+      main {
+        max-width: 1080px;
+        margin: auto;
+        --line: color-mix(in srgb, currentColor 19%, transparent);
+        --rust: #bc492c;
+      }
+      button,
+      select,
+      input {
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+        min-width: 0;
+      }
+      button,
+      select {
+        background: transparent;
+        padding: 5px 8px;
+        border: 1px solid transparent;
+        border-radius: 4px;
+      }
+      select {
+        background: var(--background, #fff);
+        max-width: 146px;
+      }
+      button:hover,
+      select:hover {
+        background: color-mix(in srgb, currentColor 7%, transparent);
+      }
+      :focus-visible {
+        outline: 2px solid #eb6741;
+        outline-offset: 2px;
+      }
+      h1 {
+        font:
+          italic 35px/1.1 Georgia,
+          serif;
+        margin: 0 auto 0 0;
+      }
+      header,
+      footer,
+      nav,
+      .row,
+      .caption,
+      .tools {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+      header {
+        padding: 8px 0 13px;
+      }
+      nav {
+        gap: 0;
+        font-size: 13px;
+      }
+      header button[aria-pressed='true'],
+      .accent,
+      #review[aria-pressed='true'] {
+        background: var(--rust);
+        color: white;
+      }
+      .accent:hover {
+        background: #993819;
+      }
+      .caption {
+        justify-content: space-between;
+        padding: 7px 1px 11px;
+      }
+      .caption strong {
+        font:
+          italic 18px Georgia,
+          serif;
+      }
+      .small,
+      output {
+        font:
+          11px/1.5 ui-monospace,
+          monospace;
+        letter-spacing: 0.025em;
+      }
+      .small {
+        opacity: 0.77;
+      }
+      canvas {
+        width: 100%;
+        display: block;
+      }
+      #hero {
+        touch-action: none;
+        cursor: grab;
+      }
+      #hero:active {
+        cursor: grabbing;
+      }
+      .strip {
+        display: grid;
+        gap: 8px;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+      }
+      .strip button {
+        text-align: left;
+        padding: 0;
+        min-width: 0;
+        border: 0;
+        border-radius: 0;
+        overflow: hidden;
+      }
+      .strip canvas {
+        border-bottom: 3px solid transparent;
+        padding-bottom: 4px;
+      }
+      .strip button[aria-pressed='true'] canvas {
+        border-color: #e05c37;
+      }
+      .strip span {
+        display: block;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-size: 12px;
+        padding-top: 3px;
+      }
+      .tools,
+      footer {
+        margin-top: 10px;
+        border-top: 1px solid var(--line);
+        padding-top: 10px;
+      }
+      .tools button {
+        border-radius: 0;
+        padding: 4px 6px;
+        border-bottom: 2px solid transparent;
+      }
+      .tools button[aria-pressed='true'] {
+        border-color: #e05c37;
+      }
+      .row {
+        margin-top: 8px;
+        gap: 10px;
+      }
+      input {
+        width: 94px;
+        accent-color: #be492b;
+      }
+      input[type='color'] {
+        width: 35px;
+        border: none;
+        padding: 0;
+      }
+      label {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+      }
+      .push {
+        margin-left: auto;
+      }
+      footer {
+        font-size: 12px;
+        padding-bottom: 10px;
+      }
+      #branch,
+      #samples {
+        margin-top: 10px;
+      }
+      #branch:empty {
+        margin: 0;
+      }
+      #status {
+        min-height: 16px;
+        display: block;
+      }
+      #status:empty,
+      [hidden] {
+        display: none !important;
+      }
+      button:disabled {
+        opacity: 0.4;
+        cursor: default;
+      }
+      #reference {width:100%;height:100%;object-fit:contain}
+      #prev, #rulers,#reference,
+      #grid {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
+      #prev {
+        opacity: 0;
+      }
+      #grid {
+        background:
+          linear-gradient(
+            90deg,
+            transparent 33.2%,
+            #fff9 33.3% 33.43%,
+            transparent 33.53% 66.5%,
+            #fff9 66.6% 66.73%,
+            transparent 66.83%
+          ),
+          linear-gradient(
+            transparent 33.2%,
+            #fff9 33.3% 33.5%,
+            transparent 33.6% 66.5%,
+            #fff9 66.6% 66.8%,
+            transparent 66.9%
+          );
+      }
+      #grid:before {
+        content: '';
+        position: absolute;
+        inset: 5%;
+        border: 1px dashed #fff9;
+      }
+      figure {
+        position: relative;
+        margin: 0;
+      }
+      .row button:not(.accent),
+      select,
+      footer button {
+        border-color: var(--line);
+      }
+      #pin {
+        position: absolute;
+        transform: translate(-50%, -50%);
+        width: 15px;
+        height: 15px;
+        border: 2px solid white;
+        background: #d94828;
+        border-radius: 50%;
+        box-shadow: 0 1px 4px #0008;
+        pointer-events: none;
+      }
+      #note {
+        border: 1px solid var(--line);
+        padding: 6px;
+        width: 100%;
+        cursor: text;
+        margin: 4px 0;
+        background: transparent;
+        border-radius: 3px;
+      }
+      #hero.mark {
+        cursor: crosshair;
+      }
+      #metrics {
+        display: block;
+        margin-top: 6px;
+      }
+      #palette {
+        font-size: 12px;
+      }
+      #samples { grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); }
+      #samples button {
+        text-align: center;
+      }
+      #samples canvas {
+        background: #f3ebd9;
+        border-radius: 4px;
+      }
+      #pressure-demo {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        margin-top: 9px;
+      }
+      #pressure-demo canvas {
+        background: #f3ebd9;
+        border-radius: 4px;
+      }
+      #pressure-demo span {
+        display: block;
+        margin-bottom: 3px;
+        font-size: 11px;
+        opacity: 0.8;
+      }
+      .dynamics output {
+        min-width: 3ch;
+        text-align: right;
+      }
+      .dynamics input {
+        width: clamp(68px, 14vw, 130px);
+      }
+      @media (min-width: 1081px) {
+        main {
+          padding-block: 24px;
+        }
+      }
+      @media (max-width: 680px) {
+        h1 {
+          font-size: 27px;
+        }
+        nav {
+          font-size: 12px;
+        }
+        footer button,
+        footer select {
+          padding: 4px;
+        }
+        footer {
+          gap: 4px;
+        }
+        nav button {
+          padding: 4px 6px;
+        }
+        header {
+          gap: 8px;
+        }
+        #shots span,
+        .hint {
+          display: none;
+        }
+        .strip {
+          gap: 5px;
+        }
+        .strip span {
+          font-size: 10px;
+        }
+        .row {
+          gap: 6px;
+        }
+        .tools {
+          gap: 3px;
+        }
+        input {
+          width: 72px;
+        }
+        .push {
+          margin-left: 0;
+        }
+        footer {
+          font-size: 11px;
+        }
+        .caption strong {
+          font-size: 16px;
+        }
+        #timing {
+          font-size: 10px;
+        }
+        select,
+        button {
+          padding: 4px 5px;
+        }
+        select {
+          max-width: 115px;
+        }
+      }
+      #pad {
+        max-width: 760px;
+        margin: 0 auto;
+        padding-block: 8px;
+      }
+      .paper {
+        position: relative;
+        overflow: hidden;
+        border-radius: var(--radius, 7px);
+        background: #fcf8ef radial-gradient(#c8bca77d 0.8px, transparent 1px) center / 18px 18px;
+        box-shadow: inset 0 0 0 1px #88785f3b;
+      }
+      #empty {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        pointer-events: none;
+        color: #7b705e;
+        font:
+          italic 24px Georgia,
+          serif;
+      }
+      #paper {
+        cursor: crosshair;
+        touch-action: none;
+        user-select: none;
+      }
+      #pad .row {
+        margin: 0 0 10px;
+        justify-content: space-between;
+      }
+      #pad button,
+      .caption button,
+      #editor summary {
+        border: 1px solid var(--line);
+        font-size: 13px;
+        padding: 6px 11px;
+      }
+      #pad button:disabled {
+        opacity: 0.52;
+      }
+      #pad .reading {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px 26px;
+        margin: 15px 0;
+      }
+      #pad label {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 6px;
+        font-weight: 600;
+        font-size: 14px;
+      }
+      #pad input {
+        width: 100%;
+        grid-column: 1/-1;
+        margin: 3px 0;
+      }
+      #pad #padTools { margin: 10px 0; gap: 10px }
+      #pad #padTools label { display: flex; }
+      #pad #padColor { width: 36px }
+      #pad #padSize { width: clamp(85px, 20vw, 160px) }
+      #pad output {
+        font-size: 13px;
+      }
+      #pad small {
+        font-weight: 400;
+        font-size: 12px;
+        opacity: 0.82;
+        grid-column: 1/-1;
+      }
+      #pad .bottom {
+        margin-top: 16px;
+        display: flex;
+        justify-content: flex-end;
+      }
+      #editor header {
+        gap: 10px;
+      }
+      #editor h1 {
+        font-size: 28px;
+      }
+      #editor .caption {
+        padding: 6px 0 8px;
+      }
+      #editor .caption strong {
+        font-size: 17px;
+      }
+      #editor .tools {
+        margin-top: 0;
+        border: 0;
+        padding: 5px 0 9px;
+      }
+      #editor #tools button {
+        padding: 6px 10px;
+        font-weight: 500;
+        border: 0;
+        border-radius: 4px;
+      }
+      #tools button[aria-pressed='true'] {
+        background: var(--rust);
+        color: white;
+      }
+      #editor summary {
+        display: inline-block;
+        cursor: pointer;
+        border-radius: 4px;
+      }
+      #editor details[open] > summary {
+        margin-bottom: 8px;
+      }
+      #editor #shots:not([hidden]) {
+        margin-bottom: 12px;
+      }
+      #editor footer {
+        justify-content: flex-end;
+        align-items: start;
+      }
+      #editor .strip span {
+        font-size: 12px;
+      }
+      #editor #shots span {
+        display: block;
+      }
+      #editor .branchTitle {
+        font-size: 14px;
+        font-weight: 600;
+        flex: 1;
+      }
+      #editor .more {
+        margin-top: 10px;
+      }
+      #editor #actions {
+        justify-content: start;
+      }
+      #editor #actions #finish {
+        flex-basis: 100%;
+      }
+      #editor #finish button[aria-pressed='true'],
+      #editor .accent {
+        background: var(--rust);
+        color: white;
+      }
+      @media (max-width: 520px) {
+        #pad .reading {
+          grid-template-columns: 1fr;
+          gap: 13px;
+        }
+        #pad button {
+          font-size: 12px;
+          padding: 5px 8px;
+        }
+        #pad .row {
+          gap: 4px;
+          justify-content: flex-start;
+        }
+        #pad .row .push {
+          margin-left: auto;
+        }
+        #pad label {
+          gap: 4px;
+        }
+        #editor .strip span {
+          font-size: 10px;
+        }
+        #editor #tools button {
+          padding: 5px 7px;
+        }
+        #editor h1 {
+          font-size: 23px;
+        }
+        #editor .branchTitle {
+          flex-basis: 100%;
+        }
+        #editor .caption strong {
+          font-size: 15px;
+        }
+      }
+    #cameraSliders{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(192px,100%),1fr));gap:10px 18px;margin-bottom:12px}
+      #cameraSliders label{display:grid;grid-template-columns:1fr auto;gap:1px}
+      #cameraSliders input{grid-column:1/-1;grid-row:2;width:100%;margin:0;accent-color:var(--rust)}
+      #drafting input[type=checkbox]{width:auto;accent-color:var(--rust)}
+      #drafting output{font-variant-numeric:tabular-nums}
+      #distance{margin-left:12px}
+    </style>
+  </head>
+  <body>
+    <main>
+      <section id="pad" hidden>
+        <div class="row">
+          <button id="padExample">Try an example</button><button id="compare" hidden>Show original</button>
+          <button class="push" id="padUndo">Undo</button><button id="padClear">Clear</button>
+        </div>
+        <div class="paper">
+          <canvas id="paper" width="900" height="330" aria-label="Practice drawing a line"></canvas>
+          <span id="empty">Draw a line here</span>
+        </div>
+        <div class="row" id="padTools">
+          <label>Brush <select id="padMedium"></select></label>
+          <label>Color <input id="padColor" type="color" /></label>
+          <label>Size <input id="padSize" type="range" min="1" max="110" /></label>
+        </div>
+        <div class="reading">
+          <label
+            >Smoothing<output for="soften" id="smoothNumber"></output>
+            <input id="soften" type="range" min="0" max="100" value="48" />
+            <small>Higher values smooth out shaky curves.</small>
+          </label>
+          <label
+            >Width variation<output for="weight" id="weightNumber"></output>
+            <input id="weight" type="range" min="0" max="100" value="75" />
+            <small>Draw slowly for thick lines, faster for thin ones.</small>
+          </label>
+        </div>
+        <div class="bottom"><button id="useBrush" class="accent">Use brush in Paint →</button></div>
+      </section>
+      <div id="editor">
+        <header>
+          <h1></h1>
+          <nav id="tools" aria-label="Task">
+            <button id="design" aria-pressed="true">Design</button><button id="draw">Paint</button
+            ><button id="frame">Frame</button><button id="perspective">Perspective</button>
+          </nav>
+        </header>
+        <div class="caption">
+          <strong id="title"></strong>
+          <label class="push" id="referenceLabel" hidden>Reference <input id="referenceMix" type="range" min="0" max="100" value="0" /><output id="referenceValue">0%</output></label>
+          <button class="push" id="previous" aria-label="Previous shot">←</button>
+          <button id="chooseShot" aria-expanded="false" aria-controls="shots">All shots</button>
+          <button id="next" aria-label="Next shot">→</button>
+        </div>
+        <div id="shots" class="strip" aria-label="Choose a shot" hidden></div>
+        <figure>
+          <canvas id="hero" aria-label="Drag the selected layer or paint on the frame"></canvas>
+          <canvas id="prev" aria-hidden="true"></canvas>
+          <!-- REFERENCE -->
+          <canvas id="rulers" aria-hidden="true" hidden></canvas><div id="grid" hidden></div>
+          <i id="pin" hidden></i>
+        </figure>
+        <div class="tools">
+          <label id="target"
+            >Layer
+            <select id="layer"></select
+          ></label>
+          <label id="vary"
+            >Vary
+            <select id="mode"></select
+          ></label>
+          <button id="testBrush" hidden>Practice brush</button>
+          <button class="push" id="undo">Undo</button>
+        </div>
+        <section id="explorer">
+          <div class="row">
+            <span class="branchTitle" id="branchTitle"></span>
+            <button id="explore">New options</button>
+          </div>
+          <div id="branch" class="strip" aria-label="Alternatives"></div>
+          <div class="row">
+            <button id="across">Apply design to all shots</button>
+          </div>
+        </section>
+        <section id="painter" hidden>
+        <div class="row"><label>Perspective ruler <select id="snap"><option value="">Freehand</option><option value="x">Across</option><option value="z">Depth</option><option value="up">Upright</option></select></label><span class="small">Set the horizon in Perspective. Marks stay on the page.</span></div>
+          <div id="samples" class="strip" aria-label="Brushes"></div>
+          <div class="row">
+            <label>Color <input type="color" value="#bc492c" id="color" /></label>
+            <label>Size <input type="range" min="1" max="110" value="21" id="size" /></label>
+            <span class="small hint">Draw on the frame</span><button class="push" id="clear">Clear paint</button>
+          </div>
+          <div class="row dynamics">
+            <label title="Round out wobbles in the path"
+              >Smoothing <input type="range" min="0" max="100" value="48" id="smoothing" /><output
+                id="smoothValue"
+                for="smoothing"
+              ></output
+            ></label>
+            <label title="Taper the ends and vary width with speed or pen pressure"
+              >Width variation <input type="range" min="0" max="100" value="75" id="dynamics" /><output
+                id="dynamicValue"
+                for="dynamics"
+              ></output
+            ></label>
+            <button class="push" id="retouch">Apply to last stroke</button>
+          </div>
+          <details class="more" open>
+            <summary>Compare sample strokes</summary>
+            <div id="pressure-demo">
+              <div><span>Original trace</span><canvas id="raw" width="600" height="108"></canvas></div>
+              <div><span>With brush settings</span><canvas id="guided" width="600" height="108"></canvas></div>
+            </div>
+          </details>
+        </section>
+        <section id="drafting" hidden>
+          <div class="row" id="cameraSliders"></div>
+          <div class="row">
+          <label><input id="rays" type="checkbox" /> Vanishing lines</label>
+          <label><input id="floorGrid" type="checkbox" /> ½ m grid</label>
+          <label id="boxSwitch"><input id="boxes" type="checkbox" /> Blocking</label>
+          <span id="guidePresets"><button id="onePoint">1 point</button><button id="twoPoint">2 point</button><button id="threePoint">3 point</button></span>
+          <button id="resetView">Reset view</button>
+          <button id="varyView" class="accent push">5 angles</button>
+          </div>
+          <output id="cameraReadout"></output> <output id="distance"></output>
+        </section>
+        <section id="framing" hidden>
+          <div class="row">
+            <label>Zoom <input id="zoom" type="range" min="100" max="400" /></label
+            ><label>Pan X <input id="panx" type="range" min="0" max="1000" /></label
+            ><label>Pan Y <input id="pany" type="range" min="0" max="1000" /></label
+            ><button id="resetFrame">Full frame</button
+            ><button id="cameras" class="accent push">5 framings</button>
+          </div>
+          <output id="metrics"></output>
+        </section>
+        <details class="more" id="adjust">
+          <summary>Layer adjustments</summary>
+          <div class="row">
+            <label>Scale <input id="scale" type="range" min="15" max="300" /></label>
+            <label>Angle <input id="angle" type="range" min="-60" max="60" /></label>
+            <button id="hide">Hide</button><button id="revert">Reset layer</button>
+          </div>
+        </details>
+        <footer>
+          <button id="review">Pin note</button><button id="png">Save image</button>
+          <details class="push">
+            <summary>Finish &amp; color</summary>
+            <div class="row">
+              <nav id="finish" aria-label="Finish"></nav>
+              <label
+                >Palette
+                <select id="palette"></select
+              ></label>
+            </div>
+          </details>
+          <details>
+            <summary>File &amp; export</summary>
+            <div id="actions" class="row">
+              <button id="open">Load file</button><input type="file" hidden id="file" accept=".json" />
+              <button id="save">Save shot</button><button id="saveBook">Save book</button>
+              <button id="handoff">Export 3D brief</button><button id="reset">Reset shot</button>
+              <output id="timing"></output>
+            </div>
+          </details>
+        </footer>
+        <input id="note" aria-label="Review note" type="text" maxlength="480" hidden /><output
+          id="status"
+          role="status"
+        ></output>
+      </div>
+    </main>
+    <script type="module">
+      /* BUILD */
+    </script>
+  </body>
+</html>

@@ -1,0 +1,1205 @@
+// Drawing space is Y down, rotations clockwise in degrees. Only a Strike uses
+// world metres. Contact-relative time is integral, including after resampling.
+use std::collections::BTreeMap;
+use std::f64::consts::PI;
+
+#[derive(Clone)]
+pub struct ImpactKeys {
+    pub fps: i32,
+    pub lead: i32,
+    pub attack: i32,
+    pub stop: i32,
+    pub crush: i32,
+    pub release: i32,
+    pub peak: i32,
+    pub settle: i32,
+    pub end: i32,
+    pub spacing: f64,
+    pub approach: Option<Vec<f64>>,
+}
+#[derive(Clone, Copy)]
+pub struct Strike {
+    pub position: [f64; 3],
+    pub direction: [f64; 3],
+}
+#[derive(Clone, Copy)]
+pub struct ImpactControls {
+    pub power: f64,
+    pub fx: bool,
+}
+impl Default for ImpactControls {
+    fn default() -> Self {
+        Self { power: 1., fx: true }
+    }
+}
+#[derive(Clone, Copy, PartialEq)]
+pub struct ImpactSample {
+    pub t: i32,
+    pub age: i32,
+    pub power: f64,
+    pub fx: bool,
+    pub load: f64,
+    pub travel: f64,
+    pub rush: Option<f64>,
+    pub compression: f64,
+    pub response: f64,
+}
+pub struct Exposure {
+    pub start: i32,
+    pub load: i32,
+    pub incoming: i32,
+    pub contact: i32,
+    pub compression: i32,
+    pub response: i32,
+    pub settle: i32,
+    pub last: i32,
+}
+
+pub fn check_impact(k: &ImpactKeys) {
+    assert!(
+        k.fps > 0
+            && k.lead > k.attack
+            && k.attack > 0
+            && k.stop >= 0
+            && k.crush > 0
+            && k.release > k.crush
+            && k.peak >= k.crush
+            && k.settle > k.peak
+            && k.end >= k.release.max(k.settle)
+            && k.spacing.is_finite()
+            && k.spacing > 0.
+            && k.lead as i64 + k.stop as i64 + k.end as i64 <= i32::MAX as i64,
+        "Check impact frame order, durations and spacing"
+    );
+    if let Some(p) = &k.approach {
+        assert!(
+            p.first() == Some(&0.) && p.last() == Some(&1.) && p.windows(2).all(|w| w[0] < w[1]),
+            "Approach distances must increase from 0 to 1"
+        );
+    }
+}
+
+pub fn with_approach(k: &ImpactKeys, distances: &[f64], frames: Option<i32>) -> ImpactKeys {
+    let result = ImpactKeys {
+        attack: frames.unwrap_or(distances.len() as i32 - 1),
+        approach: Some(distances.to_vec()),
+        ..k.clone()
+    };
+    check_impact(&result);
+    result
+}
+
+pub fn exposure(k: &ImpactKeys) -> Exposure {
+    check_impact(k);
+    let f = k.lead + k.stop;
+    Exposure {
+        start: 0,
+        load: k.lead - k.attack,
+        incoming: k.lead - 1,
+        contact: k.lead,
+        compression: f + k.crush,
+        response: f + k.peak,
+        settle: f + k.settle,
+        last: f + k.end,
+    }
+}
+
+fn unit(x: f64) -> f64 {
+    x.clamp(0., 1.)
+}
+fn smooth(x: f64) -> f64 {
+    let a = unit(x);
+    a * a * (3. - 2. * a)
+}
+fn pulse(t: i32, peak: i32, end: i32) -> f64 {
+    if t <= peak {
+        1. - (1. - unit(t as f64 / peak as f64)).powi(2)
+    } else {
+        1. - smooth((t - peak) as f64 / (end - peak) as f64)
+    }
+}
+fn travel_at(k: &ImpactKeys, t: i32) -> f64 {
+    let u = unit(1. + t as f64 / k.attack as f64);
+    if let Some(p) = &k.approach {
+        let index = u * (p.len() - 1) as f64;
+        let i = index as usize;
+        if i >= p.len() - 1 {
+            return 1.;
+        }
+        p[i] + (index - i as f64) * (p[i + 1] - p[i])
+    } else {
+        u.powf(k.spacing)
+    }
+}
+
+// Age keeps advancing during the stop so light and debris can keep moving.
+fn sample(k: &ImpactKeys, age: i32, controls: ImpactControls) -> ImpactSample {
+    let t = if age <= 0 { age } else { (age - k.stop).max(0) };
+    let travel = travel_at(k, t);
+    let rush =
+        if k.approach.is_some() && t < 0 { Some(unit(2. * (travel - travel_at(k, t - 1)))) } else { None };
+    ImpactSample {
+        t,
+        age,
+        power: controls.power,
+        fx: controls.fx,
+        load: smooth((t + k.lead) as f64 / (k.lead - k.attack) as f64),
+        travel,
+        rush,
+        compression: pulse(t, k.crush, k.release),
+        response: pulse(t, k.peak, k.settle),
+    }
+}
+pub fn sample_impact(k: &ImpactKeys, frame: f64, controls: ImpactControls) -> ImpactSample {
+    assert!(
+        frame.is_finite() && controls.power.is_finite() && controls.power >= 0.,
+        "Invalid frame or force"
+    );
+    let age = frame.clamp(0., exposure(k).last as f64) as i32 - k.lead;
+    sample(k, age, controls)
+}
+
+pub fn impact_track(k: &ImpactKeys, strike: Strike, controls: ImpactControls, fps: i32) -> String {
+    let last = exposure(k).last;
+    let [x, y, z] = strike.direction;
+    let norm = x.hypot(y).hypot(z);
+    assert!(
+        fps > 0 && norm.is_finite() && norm > 0. && strike.position.iter().all(|v| v.is_finite()),
+        "Invalid rate or strike"
+    );
+    assert!(controls.power.is_finite() && controls.power >= 0., "Invalid power");
+    let src = k.fps as i64;
+    let dst = fps as i64;
+    let contact = (k.lead as i64 * dst + src / 2) / src;
+    let count = ((last as i64 + 1) * dst + src - 1) / src;
+    assert!(contact < count && count <= 100000, "Choose a rate preserving contact within 100000 frames");
+    let mut out = format!(
+        r#"{{"format":"sketchbook/impact/1","fps":{},"contactFrame":{},"position":{:?},"direction":{:?},"units":"Y up, metres. Keys and t/age use authored frames. Seconds are relative to first touch. Motion channels are unitless.","keys":{{"fps":{},"lead":{},"attack":{},"stop":{},"crush":{},"release":{},"peak":{},"settle":{},"end":{},"spacing":{}"#,
+        fps,
+        contact,
+        strike.position,
+        [x / norm, y / norm, z / norm],
+        k.fps,
+        k.lead,
+        k.attack,
+        k.stop,
+        k.crush,
+        k.release,
+        k.peak,
+        k.settle,
+        k.end,
+        k.spacing
+    );
+    if let Some(p) = &k.approach {
+        out.push_str(&format!(r#","approach":{:?}"#, p));
+    }
+    out.push_str(r#"},"frames":["#);
+    for frame in 0..count {
+        if frame > 0 {
+            out.push(',');
+        }
+        let delta = frame - contact;
+        let age = (delta * src).div_euclid(dst).clamp(-(k.lead as i64), (last - k.lead) as i64);
+        let s = sample(k, age as i32, controls);
+        out.push_str(&format!(r#"{{"frame":{},"seconds":{},"t":{},"age":{},"power":{},"fx":{},"load":{},"travel":{},"compression":{},"response":{}"#,
+            frame,delta as f64/fps as f64,s.t,s.age,s.power,s.fx,s.load,s.travel,s.compression,s.response));
+        if let Some(r) = s.rush {
+            out.push_str(&format!(r#","rush":{}"#, r));
+        }
+        out.push('}');
+    }
+    out.push_str("]}");
+    out
+}
+
+// Sparse, non-periodic channels. A direction reversal has a horizontal tangent.
+fn tangent(a: f64, b: f64) -> f64 {
+    if a * b > 0. {
+        2. * a * b / (a + b)
+    } else {
+        0.
+    }
+}
+fn hermite(x: f64, y: f64, left: f64, right: f64, dt: f64, u: f64) -> f64 {
+    x + (y - x) * smooth(u) + dt * u * (1. - u) * ((1. - u) * left - u * right)
+}
+pub struct Landmarks {
+    rows: Vec<Vec<f64>>,
+    slopes: Vec<Vec<f64>>,
+}
+pub fn landmarks(keys: &[Vec<f64>]) -> Landmarks {
+    assert!(
+        keys.len() >= 2
+            && keys[0].len() >= 2
+            && keys.windows(2).all(|w| w[0].len() == w[1].len() && w[0][0] < w[1][0])
+            && keys.iter().flatten().all(|x| x.is_finite()),
+        "Landmarks need matching channels at increasing times"
+    );
+    let mut slopes = vec![vec![0.; keys[0].len()]; keys.len()];
+    for i in 1..keys.len() - 1 {
+        for j in 1..keys[i].len() {
+            let slope = |a: usize| (keys[a + 1][j] - keys[a][j]) / (keys[a + 1][0] - keys[a][0]);
+            slopes[i][j] = tangent(slope(i - 1), slope(i));
+        }
+    }
+    Landmarks { rows: keys.to_vec(), slopes }
+}
+impl Landmarks {
+    pub fn sample(&self, t: f64) -> Vec<f64> {
+        assert!(t.is_finite());
+        let keys = &self.rows;
+        let b = keys.partition_point(|row| row[0] < t);
+        if b == 0 || b == keys.len() || keys[b][0] == t {
+            return keys[b.min(keys.len() - 1)][1..].to_vec();
+        }
+        let a = b - 1;
+        let dt = keys[b][0] - keys[a][0];
+        let u = (t - keys[a][0]) / dt;
+        (1..keys[a].len())
+            .map(|j| hermite(keys[a][j], keys[b][j], self.slopes[a][j], self.slopes[b][j], dt, u))
+            .collect()
+    }
+}
+
+pub type XY = [f64; 2];
+fn finite(p: XY) -> bool {
+    p[0].is_finite() && p[1].is_finite()
+}
+fn sub(a: XY, b: XY) -> XY {
+    [a[0] - b[0], a[1] - b[1]]
+}
+fn add(a: XY, b: XY) -> XY {
+    [a[0] + b[0], a[1] + b[1]]
+}
+fn dot(a: XY, b: XY) -> f64 {
+    a[0] * b[0] + a[1] * b[1]
+}
+fn blend(a: XY, b: XY, w: f64) -> XY {
+    [a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w]
+}
+pub fn distance(a: XY, b: XY) -> f64 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+pub fn bend(root: XY, tip: XY, upper: f64, lower: f64, side: i32) -> XY {
+    let [x, y] = sub(tip, root);
+    let d = distance(root, tip);
+    assert!(
+        d > 0.
+            && d.is_finite()
+            && upper.is_finite()
+            && lower.is_finite()
+            && upper > 0.
+            && lower > 0.
+            && (side == 1 || side == -1)
+    );
+    // For an overextended drawing, keep the contact point and stretch both links.
+    if d >= upper + lower {
+        return blend(root, tip, upper / (upper + lower));
+    }
+    assert!(d >= (upper - lower).abs(), "Limb cannot fold that far");
+    let a = (d * d + upper * upper - lower * lower) / (2. * d);
+    let b = side as f64 * (upper * upper - a * a).max(0.).sqrt();
+    add(root, [(a * x - b * y) / d, (a * y + b * x) / d])
+}
+
+// Two-dimensional rig. Poses only store changed channels. Validate the rig and
+// clips once, then bind rest geometry and reuse it across samples.
+pub type Pose = BTreeMap<String, f64>;
+pub fn pose(entries: &[(&str, f64)]) -> Pose {
+    entries.iter().map(|(id, v)| (id.to_string(), *v)).collect()
+}
+fn get(p: &Pose, k: &str) -> f64 {
+    p.get(k).copied().unwrap_or(0.)
+}
+pub struct Leg {
+    pub id: String,
+    pub root: XY,
+    pub joint: XY,
+    pub tip: XY,
+    pub blend: f64,
+    pub min_reach: f64,
+    pub max_swing: f64,
+}
+pub struct Strand {
+    pub id: String,
+    pub points: Vec<XY>,
+    pub limit: f64,
+}
+pub struct Body {
+    pub pivot: XY,
+    pub travel: XY,
+    pub tilt: f64,
+    pub arch_span: f64,
+}
+pub struct Head {
+    pub pivot: XY,
+    pub handle: XY,
+    pub tilt: f64,
+}
+#[derive(Clone, Copy)]
+pub struct Face {
+    pub eye: XY,
+    pub eye_angle: f64,
+    pub ear_base: XY,
+    pub ear_tip: XY,
+    pub far_ear_base: XY,
+    pub far_ear_tip: XY,
+    pub mouth: XY,
+}
+pub struct Rig {
+    pub body: Body,
+    pub head: Option<Head>,
+    pub face: Option<Face>,
+    pub legs: Vec<Leg>,
+    pub tails: Vec<Strand>,
+}
+pub struct Contact {
+    pub t: f64,
+    pub part: String,
+    pub hold: f64,
+    pub offset: XY,
+}
+pub struct Clip {
+    pub name: String,
+    pub seconds: f64,
+    pub keys: Vec<(f64, Pose)>,
+    pub contact: Option<Contact>,
+}
+
+pub fn channels(r: &Rig) -> BTreeMap<String, XY> {
+    let mut ranges = BTreeMap::new();
+    let mut channel = |id: &str, max: f64| {
+        assert!(max.is_finite() && max > 0.);
+        let min = if id == "blink" && r.face.is_some() { 0. } else { -max };
+        assert!(ranges.insert(id.to_string(), [min, max]).is_none(), "Duplicate control {}", id);
+    };
+    channel("x", r.body.travel[0]);
+    channel("y", r.body.travel[1]);
+    channel("tilt", r.body.tilt);
+    channel("arch", r.body.arch_span * 0.2);
+    if let Some(h) = &r.head {
+        channel("head", h.tilt);
+    }
+    if r.face.is_some() {
+        channel("blink", 1.);
+        channel("smile", 1.);
+        channel("ears", 20.);
+    }
+    for s in &r.tails {
+        channel(&s.id, s.limit);
+    }
+    for l in &r.legs {
+        let length = distance(l.root, l.joint) + distance(l.joint, l.tip);
+        channel(&format!("{}X", l.id), 2. * length + r.body.travel[0]);
+        channel(&format!("{}Y", l.id), 2. * length + r.body.travel[1]);
+    }
+    ranges
+}
+pub fn check_pose(r: &Rig, p: &Pose) {
+    let limits = channels(r);
+    for (id, v) in p {
+        let [lo, hi] = limits[id];
+        assert!(*v >= lo && *v <= hi, "Invalid control {}", id);
+    }
+}
+pub fn validate_rig(r: &Rig) {
+    channels(r);
+    assert!(finite(r.body.pivot));
+    if let Some(h) = &r.head {
+        assert!(finite(h.pivot) && finite(h.handle));
+    }
+    if let Some(f) = r.face {
+        assert!(
+            r.head.is_some()
+                && f.eye_angle.is_finite()
+                && [f.eye, f.ear_base, f.ear_tip, f.far_ear_base, f.far_ear_tip, f.mouth]
+                    .iter()
+                    .all(|p| finite(*p))
+        );
+        assert!(f.ear_base[1] != f.ear_tip[1] && f.far_ear_base[1] != f.far_ear_tip[1]);
+    }
+    let mut parts = vec!["body", "ruff", "head", "eye", "mouth", "brow"];
+    for id in r.legs.iter().map(|l| l.id.as_str()).chain(r.tails.iter().map(|s| s.id.as_str())) {
+        assert!(
+            !parts.contains(&id)
+                && !id.is_empty()
+                && id.as_bytes()[0].is_ascii_alphabetic()
+                && id.bytes().all(|b| b.is_ascii_alphanumeric()),
+            "Invalid rig part {}",
+            id
+        );
+        parts.push(id);
+    }
+    for l in &r.legs {
+        assert!(
+            l.blend.is_finite()
+                && l.blend > 0.
+                && l.max_swing.is_finite()
+                && l.max_swing > 0.
+                && l.min_reach >= 0.
+                && l.min_reach <= distance(l.root, l.tip)
+                && distance(l.root, l.joint) >= 1.
+                && distance(l.joint, l.tip) >= 1.
+        );
+    }
+    for s in &r.tails {
+        assert!(
+            s.points.len() > 1
+                && s.points.iter().all(|p| finite(*p))
+                && s.points.windows(2).all(|w| distance(w[0], w[1]) >= 1.)
+        );
+    }
+}
+pub fn validate_clip(r: &Rig, c: &Clip) {
+    let keys = &c.keys;
+    assert!(
+        c.seconds > 0.
+            && c.seconds.is_finite()
+            && keys.len() >= 2
+            && keys[0].0 == 0.
+            && keys.last().unwrap().0 == 1.
+            && keys.windows(2).all(|w| w[0].0 < w[1].0)
+    );
+    for (_, p) in keys {
+        check_pose(r, p);
+    }
+    for id in channels(r).keys() {
+        assert!(get(&keys[0].1, id) == get(&keys.last().unwrap().1, id), "Open loop {}", c.name);
+    }
+    if let Some(e) = &c.contact {
+        assert!(
+            e.t > 0.
+                && e.t < 1.
+                && e.hold >= 0.
+                && e.hold < c.seconds
+                && finite(e.offset)
+                && r.legs.iter().any(|l| l.id == e.part)
+                && keys.iter().any(|k| k.0 == e.t)
+        );
+    }
+}
+
+fn angle(a: XY, b: XY) -> f64 {
+    (b[1] - a[1]).atan2(b[0] - a[0])
+}
+fn wrap(a: f64) -> f64 {
+    a.sin().atan2(a.cos())
+}
+fn step(p: XY, a: f64, d: f64) -> XY {
+    add(p, [d * a.cos(), d * a.sin()])
+}
+#[derive(Clone, Copy)]
+struct Rotation {
+    src: XY,
+    dest: XY,
+    c: f64,
+    s: f64,
+}
+fn rotation(src: XY, dest: XY, a: f64) -> Rotation {
+    Rotation { src, dest, c: a.cos(), s: a.sin() }
+}
+impl Rotation {
+    fn at(&self, p: XY) -> XY {
+        let [x, y] = sub(p, self.src);
+        add(self.dest, [self.c * x - self.s * y, self.s * x + self.c * y])
+    }
+}
+pub struct Limb {
+    pub root: XY,
+    pub joint: XY,
+    pub tip: XY,
+    pub limited: bool,
+    upper: Rotation,
+    lower: Rotation,
+}
+pub fn two_bone(l: &Leg, root: XY, target: XY, tilt: f64) -> Limb {
+    let upper = distance(l.root, l.joint);
+    let lower = distance(l.joint, l.tip);
+    let a0 = angle(l.root, l.joint);
+    let b0 = angle(l.joint, l.tip);
+    let rest = angle(l.root, l.tip) + tilt;
+    let swing = l.max_swing.to_radians();
+    let reach =
+        distance(root, target).clamp(l.min_reach.max(0.001).max((upper - lower).abs()), upper + lower);
+    let heading = rest + wrap(angle(root, target) - rest).clamp(-swing, swing);
+    let bend = if wrap(b0 - a0) < 0. { -1. } else { 1. };
+    let a = heading
+        - bend
+            * ((upper * upper + reach * reach - lower * lower) / (2. * upper * reach)).clamp(-1., 1.).acos();
+    let tip = step(root, heading, reach);
+    let joint = step(root, a, upper);
+    Limb {
+        root,
+        joint,
+        tip,
+        limited: distance(tip, target) > 0.001,
+        upper: rotation(l.root, root, a - a0),
+        lower: rotation(l.joint, joint, angle(joint, tip) - b0),
+    }
+}
+pub struct Chain {
+    pub points: Vec<XY>,
+    frames: Vec<Rotation>,
+}
+pub struct Frame {
+    pub legs: BTreeMap<String, Limb>,
+    pub tails: BTreeMap<String, Chain>,
+    rigid: Rotation,
+    span: f64,
+    arch: f64,
+    head: Option<Rotation>,
+    ear: f64,
+    blink: f64,
+    smile: f64,
+}
+impl Frame {
+    pub fn body(&self, p: XY) -> XY {
+        let u = (p[0] - self.rigid.src[0]) / self.span;
+        self.rigid.at([p[0], p[1] - self.arch * (1. - u * u).max(0.).powi(2)])
+    }
+    pub fn head(&self, p: XY) -> XY {
+        if let Some(h) = self.head {
+            h.at(p)
+        } else {
+            self.body(p)
+        }
+    }
+}
+pub fn solve(r: &Rig, p: &Pose) -> Frame {
+    let pivot = r.body.pivot;
+    let tilt = get(p, "tilt").to_radians();
+    let mut f = Frame {
+        legs: BTreeMap::new(),
+        tails: BTreeMap::new(),
+        rigid: rotation(pivot, add(pivot, [get(p, "x"), get(p, "y")]), tilt),
+        span: r.body.arch_span,
+        arch: get(p, "arch"),
+        head: None,
+        ear: get(p, "ears").to_radians(),
+        blink: get(p, "blink"),
+        smile: get(p, "smile"),
+    };
+    if let Some(h) = &r.head {
+        f.head = Some(rotation(h.pivot, f.body(h.pivot), tilt + get(p, "head").to_radians()));
+    }
+    for l in &r.legs {
+        let offset = [get(p, &format!("{}X", l.id)), get(p, &format!("{}Y", l.id))];
+        f.legs.insert(l.id.clone(), two_bone(l, f.body(l.root), add(l.tip, offset), tilt));
+    }
+    for s in &r.tails {
+        let curl = get(p, &s.id).to_radians();
+        let total: f64 = s.points.windows(2).map(|w| distance(w[0], w[1])).sum();
+        let mut points = vec![f.body(s.points[0])];
+        let mut frames = vec![];
+        let mut along = 0.;
+        for w in s.points.windows(2) {
+            let length = distance(w[0], w[1]);
+            let a = tilt + curl * (0.32 + 0.68 * (along + length * 0.5) / total);
+            let rot = rotation(w[0], *points.last().unwrap(), a);
+            frames.push(rot);
+            points.push(rot.at(w[1]));
+            along += length;
+        }
+        f.tails.insert(s.id.clone(), Chain { points, frames });
+    }
+    f
+}
+pub fn move_body(r: &Rig, start: &Pose, changes: &Pose, pinned: bool) -> Pose {
+    let mut next = start.clone();
+    next.extend(changes.clone());
+    let from = solve(r, start);
+    let to = solve(r, &next);
+    let tilt = (get(&next, "tilt") - get(start, "tilt")).to_radians();
+    for l in &r.legs {
+        let old = &from.legs[&l.id];
+        let dest = if pinned { old.tip } else { rotation(old.root, to.body(l.root), tilt).at(old.tip) };
+        next.insert(format!("{}X", l.id), dest[0] - l.tip[0]);
+        next.insert(format!("{}Y", l.id), dest[1] - l.tip[1]);
+    }
+    let feasible = |p: &Pose| solve(r, p).legs.values().all(|l| !l.limited);
+    if !pinned || feasible(&next) {
+        return next;
+    }
+    let (mut low, mut high, mut best) = (0., 1., start.clone());
+    for _ in 0..16 {
+        let t = (low + high) * 0.5;
+        let mut candidate = next.clone();
+        for (id, v) in changes {
+            candidate.insert(id.clone(), get(start, id) * (1. - t) + t * v);
+        }
+        if feasible(&candidate) {
+            best = candidate;
+            low = t;
+        } else {
+            high = t;
+        }
+    }
+    best
+}
+
+// Compute weights in rest space only. Nearby legs and crossing strands never
+// compete for the same point, even when a pose is sampled out of order.
+pub struct Binding {
+    part: String,
+    points: Vec<XY>,
+    weights: Vec<f64>,
+    face: Option<Face>,
+}
+pub fn bind(r: &Rig, part: &str, points: &[XY]) -> Binding {
+    let mut weights = Vec::with_capacity(points.len());
+    if let Some(l) = r.legs.iter().find(|l| l.id == part) {
+        let a = angle(l.root, l.joint);
+        let mid = a + wrap(angle(l.joint, l.tip) - a) * 0.5;
+        let axis = [mid.cos(), mid.sin()];
+        for p in points {
+            weights.push(smooth(0.5 + dot(sub(*p, l.joint), axis) / l.blend));
+        }
+    } else if let Some(s) = r.tails.iter().find(|s| s.id == part) {
+        for p in points {
+            let mut best = f64::INFINITY;
+            let mut along = 0.;
+            for (j, w) in s.points.windows(2).enumerate() {
+                let axis = sub(w[1], w[0]);
+                let t = unit(dot(sub(*p, w[0]), axis) / dot(axis, axis));
+                let gap = distance(*p, blend(w[0], w[1], t));
+                if gap < best {
+                    best = gap;
+                    along = j as f64 + t;
+                }
+            }
+            weights.push((along - 0.5).clamp(0., (s.points.len() - 2) as f64));
+        }
+    } else {
+        assert!(["body", "ruff", "head", "eye", "mouth", "brow"].contains(&part), "Unknown part {}", part);
+        if let Some(f) = r.face {
+            if part == "head" {
+                for p in points {
+                    let front = p[0] > (f.ear_base[0] + f.far_ear_base[0]) * 0.5;
+                    let (base, tip, sign) = if front {
+                        (f.ear_base, f.ear_tip, 1.)
+                    } else {
+                        (f.far_ear_base, f.far_ear_tip, -1.)
+                    };
+                    weights.push(sign * smooth((base[1] - p[1]) / (base[1] - tip[1])));
+                }
+            }
+        }
+    }
+    Binding { part: part.to_string(), points: points.to_vec(), weights, face: r.face }
+}
+impl Binding {
+    pub fn at(&self, f: &Frame, i: usize) -> XY {
+        let p = self.points[i];
+        if let Some(l) = f.legs.get(&self.part) {
+            return match self.weights[i] {
+                0. => l.upper.at(p),
+                1. => l.lower.at(p),
+                w => blend(l.upper.at(p), l.lower.at(p), w),
+            };
+        }
+        if let Some(s) = f.tails.get(&self.part) {
+            let t = self.weights[i];
+            let j = t as usize;
+            let q = s.frames[j].at(p);
+            return if t == j as f64 { q } else { blend(q, s.frames[j + 1].at(p), t - j as f64) };
+        }
+        if self.part == "body" {
+            return f.body(p);
+        }
+        if self.part == "ruff" {
+            return blend(f.body(p), f.head(p), 0.42);
+        }
+        let Some(face) = self.face else { return f.head(p) };
+        let [x, y] = p;
+        let local = match self.part.as_str() {
+            "eye" => {
+                let tilt = face.eye_angle.to_radians();
+                let [u, v] = rotation(face.eye, [0., 0.], -tilt).at(p);
+                let height = v * (1. - 0.98 * f.blink) + f.blink * (4. - u * u * 0.006);
+                rotation([0., 0.], face.eye, tilt).at([u, height])
+            }
+            "mouth" => [x, y - 17. * f.smile * smooth((x - face.mouth[0]) / 68.)],
+            "brow" => [x, y + f.blink * 9. + f.smile * (x - face.eye[0]) * 0.29],
+            "head" => {
+                let w = self.weights[i];
+                let base = if w > 0. { face.ear_base } else { face.far_ear_base };
+                blend(p, rotation(base, base, f.ear).at(p), w.abs())
+            }
+            _ => p,
+        };
+        f.head(local)
+    }
+    pub fn warp(&self, f: &Frame) -> Vec<XY> {
+        (0..self.points.len()).map(|i| self.at(f, i)).collect()
+    }
+}
+
+// Periodic Hermite interpolation includes the neighboring keys across the seam.
+pub fn sample_clip(c: &Clip, phase: f64) -> Pose {
+    assert!(phase.is_finite());
+    let t = phase - phase.floor();
+    let keys = &c.keys;
+    let last = keys.len() - 2;
+    let i = (keys.partition_point(|k| k.0 <= t) - 1).min(last);
+    let (a, b) = (&keys[i], &keys[i + 1]);
+    let prev = &keys[if i == 0 { last } else { i - 1 }];
+    let next = &keys[if i == last { 1 } else { i + 2 }];
+    let dt = b.0 - a.0;
+    let u = (t - a.0) / dt;
+    let mut out = Pose::new();
+    for id in a.1.keys().chain(b.1.keys()) {
+        if out.contains_key(id) {
+            continue;
+        }
+        let x = get(&a.1, id);
+        let y = get(&b.1, id);
+        let d = (y - x) / dt;
+        let before = (x - get(&prev.1, id)) / (a.0 - prev.0 + if i == 0 { 1. } else { 0. });
+        let after = (get(&next.1, id) - y) / (next.0 - b.0 + if i == last { 1. } else { 0. });
+        out.insert(id.clone(), hermite(x, y, tangent(before, d), tangent(d, after), dt, u));
+    }
+    out
+}
+
+pub struct Clock {
+    pub time: f64,
+    pub dt: f64,
+    pub hold: f64,
+    pub travel: f64,
+}
+pub fn clock(c: &Clip, phase: f64, accents: bool) -> Clock {
+    let (t, hold) = match &c.contact {
+        Some(e) => (e.t, if accents { e.hold } else { 0. }),
+        None => (0., 0.),
+    };
+    let travel = c.seconds - hold;
+    let dt = phase * c.seconds - t * travel;
+    let time = if hold == 0. {
+        phase
+    } else if dt >= 0. && dt <= hold {
+        t
+    } else {
+        (phase * c.seconds - dt.clamp(0., hold)) / travel
+    };
+    Clock { time, dt, hold, travel }
+}
+
+pub fn motion_pose(r: &Rig, c: &Clip, phase: f64, accents: bool) -> Pose {
+    let clk = clock(c, phase, accents);
+    let mut p = sample_clip(c, clk.time);
+    if !accents || c.contact.is_none() || clk.dt <= clk.hold {
+        return p;
+    }
+    let since = clk.dt - clk.hold;
+    let decay = (-since * 8.).exp() * unit((1. - phase) * 20.);
+    if r.face.is_some() {
+        let ears = get(&p, "ears") + (since * PI * 10.).sin() * decay * 7.;
+        p.insert("ears".to_string(), ears.clamp(-20., 20.));
+    }
+    for (i, s) in r.tails.iter().enumerate() {
+        let lag = i as f64 * 0.021;
+        if since <= lag {
+            continue;
+        }
+        let angle = get(&p, &s.id) + ((since - lag) * PI * 8.).sin() * decay * 4.;
+        p.insert(s.id.clone(), angle.clamp(-s.limit, s.limit));
+    }
+    p
+}
+pub fn check_cue(r: &Rig, c: &Clip, phase: f64, accents: bool, p: &Pose) {
+    assert!(phase >= 0. && phase <= 1.);
+    check_pose(r, p);
+    let expected = motion_pose(r, c, phase, accents);
+    for id in p.keys().chain(expected.keys()) {
+        assert!((get(p, id) - get(&expected, id)).abs() <= 1e-6, "Pose does not match clip {}", c.name);
+    }
+}
+
+pub struct Accent {
+    pub points: [XY; 6],
+    pub force: f64,
+    pub pulse: f64,
+    pub length: f64,
+    pub part: String,
+    pub origin: XY,
+}
+fn path(r: &Rig, c: &Clip, event: &Contact, t: f64, travel: f64) -> [XY; 6] {
+    let mut points = [[0.; 2]; 6];
+    for (i, p) in points.iter_mut().enumerate() {
+        let k = (t - i as f64 / (travel * 100.)).max(0.);
+        *p = solve(r, &sample_clip(c, k)).legs[&event.part].tip;
+    }
+    points
+}
+pub fn accents_at(r: &Rig, c: &Clip, phase: f64) -> Option<Accent> {
+    let e = c.contact.as_ref()?;
+    let clk = clock(c, phase, true);
+    if clk.dt < -0.22 || clk.dt > clk.hold + 0.14 {
+        return None;
+    }
+    let l = r.legs.iter().find(|l| l.id == e.part).unwrap();
+    let length = distance(l.root, l.joint) + distance(l.joint, l.tip);
+    let points = path(r, c, e, clk.time.min(e.t), clk.travel);
+    let (now, prev, past) = (points[0], points[1], points[5]);
+    let speed = distance(now, prev) * 100. / length;
+    let forward = dot(sub(now, prev), sub(prev, past)) > 0.;
+    let force = if clk.dt < 0. && forward { unit((speed - 1.9) / 4.2) } else { 0. };
+    let pulse = if clk.dt < 0. { 0. } else { unit(1. - (clk.dt - clk.hold) / 0.14) };
+    if force == 0. && pulse == 0. {
+        return None;
+    }
+    Some(Accent { points, force, pulse, length, part: l.id.clone(), origin: add(now, e.offset) })
+}
+pub fn smear(fx: &Accent, p: XY) -> XY {
+    if fx.force == 0. {
+        return p;
+    }
+    let (tip, prev) = (fx.points[0], fx.points[1]);
+    let len = distance(tip, prev);
+    if len == 0. {
+        return p;
+    }
+    let along = dot(sub(p, tip), sub(prev, tip)) / len;
+    let w = unit(along / (fx.length * 0.12)) * unit(1. - distance(p, tip) / (fx.length * 0.44)) * fx.force;
+    add(p, blend([0., 0.], sub(fx.points[3], tip), w))
+}
+
+// Renderer-neutral accent paths. Streaks are closed pairs of quadratic arcs,
+// each ray is a closed triangle with a contrasting outline.
+pub struct MotionInk {
+    pub streaks: Vec<([XY; 4], bool)>,
+    pub rays: Vec<[XY; 3]>,
+    pub line_width: f64,
+}
+pub fn motion_ink(fx: &Accent) -> MotionInk {
+    let p = fx.points;
+    let scale = fx.length;
+    let a = angle(p[5], p[0]) + PI / 2.;
+    let mut ink = MotionInk { streaks: vec![], rays: vec![], line_width: scale * 0.01 };
+    if fx.force > 0. {
+        for i in [-1., 1., -1.4] {
+            let off = i * scale * 0.1;
+            ink.streaks.push((
+                [
+                    step(p[5], a, off * 0.8),
+                    step(p[2], a, off + scale * 0.01),
+                    step(p[0], a, off),
+                    step(p[2], a, off - scale * 0.015),
+                ],
+                i > 0.,
+            ));
+        }
+    }
+    if fx.pulse > 0. {
+        let r = scale * (0.23 + 0.16 * (1. - fx.pulse));
+        let inside = scale * (0.048 + 0.14 * (1. - fx.pulse));
+        for i in 0..9 {
+            let t = a + i as f64 * PI / 8.;
+            let d = r * if i % 2 == 1 { 0.94 } else { 1.34 };
+            ink.rays.push([
+                step(fx.origin, t - 0.15, inside),
+                step(fx.origin, t, d),
+                step(fx.origin, t + 0.15, inside),
+            ]);
+        }
+    }
+    ink
+}
+pub struct Beats {
+    pub fast: f64,
+    pub contact: f64,
+    pub recover: f64,
+}
+pub fn beats(r: &Rig, c: &Clip, accents: bool) -> Beats {
+    let event = c.contact.as_ref().expect("Missing clip contact");
+    let clk = clock(c, 0., accents);
+    let moment = event.t * clk.travel;
+    let (mut best, mut fast) = (0., moment);
+    for i in 1..=40 {
+        let seconds = moment - i as f64 * 0.005;
+        if seconds < 0. {
+            break;
+        }
+        let p = path(r, c, event, seconds / clk.travel, clk.travel);
+        let d = distance(p[0], p[1]);
+        if d > best {
+            best = d;
+            fast = seconds;
+        }
+    }
+    Beats {
+        fast: fast / c.seconds,
+        contact: (moment + clk.hold * 0.5) / c.seconds,
+        recover: ((moment + clk.hold + 0.12) / c.seconds).min(0.999),
+    }
+}
+
+// Save the same rest rig, sparse poses and normalized clips that the interactive
+// Sketchbook editor reads. Labels default to the part IDs.
+fn pose_json(p: &Pose) -> String {
+    let entries: Vec<String> = p.iter().map(|(id, v)| format!("{}:{}", crate::quote(id), v)).collect();
+    format!("{{{}}}", entries.join(","))
+}
+pub fn rig_json(r: &Rig, poses: &[(&str, Pose)], clips: &[Clip]) -> String {
+    use crate::quote;
+    validate_rig(r);
+    let b = &r.body;
+    let mut out = format!(
+        r#"{{"body":{{"pivot":{:?},"travel":{:?},"tilt":{},"archSpan":{}}}"#,
+        b.pivot, b.travel, b.tilt, b.arch_span
+    );
+    if let Some(h) = &r.head {
+        out.push_str(&format!(
+            r#","head":{{"pivot":{:?},"handle":{:?},"tilt":{}}}"#,
+            h.pivot, h.handle, h.tilt
+        ));
+    }
+    if let Some(f) = r.face {
+        out.push_str(&format!(r#","face":{{"eye":{:?},"eyeAngle":{},"earBase":{:?},"earTip":{:?},"farEarBase":{:?},"farEarTip":{:?},"mouth":{:?}}}"#,
+            f.eye,f.eye_angle,f.ear_base,f.ear_tip,f.far_ear_base,f.far_ear_tip,f.mouth));
+    }
+    out.push_str(r#","legs":["#);
+    for (i, l) in r.legs.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!(r#"{{"id":{},"label":{},"root":{:?},"joint":{:?},"tip":{:?},"blend":{},"minReach":{},"maxSwing":{}}}"#,
+            quote(&l.id),quote(&l.id),l.root,l.joint,l.tip,l.blend,l.min_reach,l.max_swing));
+    }
+    out.push_str(r#"],"tails":["#);
+    for (i, s) in r.tails.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!(
+            r#"{{"id":{},"label":{},"points":{:?},"limit":{}}}"#,
+            quote(&s.id),
+            quote(&s.id),
+            s.points,
+            s.limit
+        ));
+    }
+    out.push_str(r#"],"poses":["#);
+    for (i, (name, p)) in poses.iter().enumerate() {
+        check_pose(r, p);
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!(r#"{{"name":{},"pose":{}}}"#, quote(name), pose_json(p)));
+    }
+    out.push_str(r#"],"clips":["#);
+    for (i, c) in clips.iter().enumerate() {
+        validate_clip(r, c);
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!(r#"{{"name":{},"seconds":{},"keys":["#, quote(&c.name), c.seconds));
+        for (j, (t, p)) in c.keys.iter().enumerate() {
+            if j > 0 {
+                out.push(',');
+            }
+            out.push_str(&format!(r#"{{"t":{},"pose":{}}}"#, t, pose_json(p)));
+        }
+        out.push(']');
+        if let Some(e) = &c.contact {
+            out.push_str(&format!(
+                r#","contact":{{"t":{},"part":{},"hold":{},"offset":{:?}}}"#,
+                e.t,
+                quote(&e.part),
+                e.hold,
+                e.offset
+            ));
+        }
+        out.push('}');
+    }
+    out.push_str("]}");
+    out
+}
+
+fn timing_tests() {
+    let mut k = ImpactKeys {
+        fps: 24,
+        lead: 18,
+        attack: 6,
+        stop: 2,
+        crush: 2,
+        release: 6,
+        peak: 7,
+        settle: 30,
+        end: 35,
+        spacing: 2.35,
+        approach: None,
+    };
+    let ctrl = ImpactControls::default();
+    for stop in [0, 1, 2, 6] {
+        k.stop = stop;
+        let a = exposure(&k);
+        let at = |i: i32| sample_impact(&k, i as f64, ctrl);
+        assert!(at(a.load).travel == 0. && at(a.load).load == 1.);
+        assert!(at(a.contact).travel == 1. && at(a.incoming).rush.is_none());
+        for i in a.load..=a.contact {
+            assert!(at(i).compression == 0. && at(i).response == 0.);
+            if i > a.load + 1 {
+                assert!(at(i).travel - at(i - 1).travel > at(i - 1).travel - at(i - 2).travel);
+            }
+        }
+        for i in 0..=stop {
+            assert!(at(a.contact + i).t == 0 && at(a.contact + i).age == i);
+        }
+        assert!(
+            at(a.contact + stop + 1).t == 1
+                && at(a.compression).compression == 1.
+                && at(a.response).response == 1.
+                && at(a.settle).response == 0.
+        );
+        let path = [0., 0.11, 0.51, 1.];
+        let edited = with_approach(&k, &path, None);
+        for (i, d) in path.iter().enumerate() {
+            let s = sample_impact(&edited, (a.contact - 3) as f64 + i as f64, ctrl);
+            assert!((s.travel - d).abs() < 1e-10);
+            if i == 2 {
+                assert!(s.rush.unwrap() > 0.79);
+            }
+        }
+        for i in a.contact..=a.last {
+            assert!(at(i) == sample_impact(&edited, i as f64, ctrl));
+        }
+    }
+    let strike = Strike { position: [0., 1., 0.], direction: [3., -4., 0.] };
+    let json = impact_track(&k, strike, ctrl, 60);
+    assert!(
+        json.contains(r#""contactFrame":45,"position":"#) && json.contains(r#""direction":[0.6, -0.8, 0.0]"#)
+    );
+    assert!(json.matches(r#""seconds":0,"#).count() == 1);
+    let keys = [vec![-9., 1., -2.], vec![-5., 12., 3.], vec![-4., 13., 0.], vec![0., -3., 0.]];
+    let chart = landmarks(&keys);
+    assert_eq!(chart.sample(-99.), vec![1., -2.]);
+    assert_eq!(chart.sample(99.), vec![-3., 0.]);
+    for w in keys.windows(2) {
+        assert_eq!(chart.sample(w[0][0]), w[0][1..]);
+        let mut t = w[0][0];
+        while t < w[1][0] {
+            for (j, x) in chart.sample(t).iter().enumerate() {
+                let (a, b) = (w[0][j + 1], w[1][j + 1]);
+                assert!(*x >= a.min(b) && *x <= a.max(b));
+            }
+            t += 0.125;
+        }
+    }
+    for side in [1, -1] {
+        let v = bend([0., 0.], [2., 0.], 3., 4., side);
+        assert!(
+            (distance(v, [0., 0.]) - 3.).abs() < 1e-8
+                && (distance(v, [2., 0.]) - 4.).abs() < 1e-8
+                && v[1].signum() == side as f64
+        );
+    }
+    assert_eq!(bend([0., 0.], [10., 0.], 3., 2., 1), [6., 0.]);
+}
+
+fn test_rig() -> Rig {
+    Rig {
+        body: Body { pivot: [120., 120.], travel: [80., 80.], tilt: 30., arch_span: 90. },
+        head: Some(Head { pivot: [200., 110.], handle: [220., 100.], tilt: 25. }),
+        face: Some(Face {
+            eye: [225., 92.],
+            eye_angle: 0.,
+            mouth: [230., 110.],
+            ear_base: [210., 80.],
+            ear_tip: [210., 50.],
+            far_ear_base: [192., 81.],
+            far_ear_tip: [192., 48.],
+        }),
+        legs: vec![Leg {
+            id: "foot".into(),
+            root: [120., 120.],
+            joint: [150., 160.],
+            tip: [120., 200.],
+            min_reach: 22.,
+            blend: 20.,
+            max_swing: 55.,
+        }],
+        tails: vec![Strand {
+            id: "plume".into(),
+            limit: 60.,
+            points: vec![[120., 120.], [160., 125.], [190., 90.], [235., 75.]],
+        }],
+    }
+}
+fn test_clip() -> Clip {
+    Clip {
+        name: "test".into(),
+        seconds: 1.,
+        contact: Some(Contact { t: 0.7, hold: 0.1, part: "foot".into(), offset: [2., 3.] }),
+        keys: vec![
+            (0., Pose::new()),
+            (0.15, pose(&[("plume", 20.)])),
+            (0.6, pose(&[("plume", 24.), ("footX", -30.)])),
+            (0.7, pose(&[("plume", 25.), ("footX", 30.)])),
+            (1., Pose::new()),
+        ],
+    }
+}
+fn rig_tests() {
+    let r = test_rig();
+    let c = test_clip();
+    validate_rig(&r);
+    validate_clip(&r, &c);
+    assert!(rig_json(&r, &[("rest", Pose::new())], std::slice::from_ref(&c)).contains(r#""part":"foot""#));
+    let rest = Pose::new();
+    let f = solve(&r, &rest);
+    let close = |a: XY, b: XY| assert!(distance(a, b) < 1e-6, "{:?} != {:?}", a, b);
+    for id in ["body", "foot", "plume", "head", "ruff", "mouth", "eye", "brow"] {
+        let v = [160., 133.];
+        close(bind(&r, id, &[v]).at(&f, 0), v);
+    }
+    let posed = solve(&r, &pose(&[("plume", 35.), ("footX", -12.), ("footY", -15.), ("blink", 1.)]));
+    let foot = &r.legs[0];
+    let warp = bind(&r, "foot", &[foot.tip, foot.joint]);
+    close(warp.at(&posed, 0), [108., 185.]);
+    close(warp.at(&posed, 1), posed.legs["foot"].joint);
+    close(warp.at(&f, 0), foot.tip);
+    close(bind(&r, "eye", &[[225., 92.]]).at(&posed, 0), [225., 96.]);
+    let chain = &r.tails[0].points;
+    let out = &posed.tails["plume"].points;
+    close(bind(&r, "plume", chain).warp(&posed)[3], out[3]);
+    for j in 1..chain.len() {
+        assert!((distance(chain[j - 1], chain[j]) - distance(out[j - 1], out[j])).abs() < 1e-6);
+    }
+    for [x, y] in [[0., -80.], [0., -400.], [400., 100.], [-90., 67.], [18., -9.]] {
+        let f = solve(&r, &pose(&[("footX", x), ("footY", y)]));
+        let l = &f.legs["foot"];
+        assert!(
+            (distance(l.root, l.joint) - 50.).abs() < 1e-6 && (distance(l.joint, l.tip) - 50.).abs() < 1e-6
+        );
+    }
+    let changes = pose(&[("y", -65.)]);
+    let pinned = move_body(&r, &rest, &changes, true);
+    assert!((pinned["y"] + 20.).abs() < 0.01);
+    assert!(distance(solve(&r, &pinned).legs["foot"].tip, foot.tip) < 0.002);
+    close(solve(&r, &move_body(&r, &rest, &changes, false)).legs["foot"].tip, [120., 135.]);
+    for i in 0..500 {
+        let t = i as f64 / 500.;
+        let p = sample_clip(&c, t);
+        let x = p["plume"];
+        assert!(x >= 0. && x <= 25. && (x - sample_clip(&c, t + 1.)["plume"]).abs() < 1e-8);
+    }
+    let b = beats(&r, &c, true);
+    assert!(b.fast < b.contact && b.contact < b.recover);
+    assert_eq!(motion_pose(&r, &c, b.contact, true), motion_pose(&r, &c, b.contact + 0.03, true));
+    let accent = accents_at(&r, &c, b.contact).unwrap();
+    assert_eq!(accent.pulse, 1.);
+    assert_eq!(motion_ink(&accent).rays.len(), 9);
+    close(accent.origin, [152., 203.]);
+    let fast = accents_at(&r, &c, b.fast).unwrap();
+    assert!(fast.force > 0. && motion_ink(&fast).streaks.len() == 3);
+    close(smear(&fast, fast.points[0]), fast.points[0]);
+    assert!(distance(smear(&fast, fast.points[1]), fast.points[1]) > 1.);
+    let p = motion_pose(&r, &c, b.recover, true);
+    assert!(p["ears"].abs() > 0.01);
+    check_cue(&r, &c, b.recover, true, &p);
+}
+pub fn tests() {
+    timing_tests();
+    rig_tests();
+}

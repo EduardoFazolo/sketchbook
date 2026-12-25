@@ -1,0 +1,26 @@
+// A native motion source. No key file, drawing callback or project assets.
+use mannequin::{pose, Chain, Spec};
+fn main() {
+    let rest = pose(Spec::default());
+    let extend = pose(Spec {
+        up: [0.22, 1.0, 0.0],
+        ra: Chain::Bend([1.0, 0.2, 0.1], [1.0, 0.0, 0.0]),
+        ..Spec::default()
+    });
+    let keys = vec![
+        (0, vec![rest]),
+        (9, vec![extend]),
+        (12, vec![extend]),
+        (24, vec![rest]),
+    ];
+    let frames = timeline::animate(&keys, timeline::ease);
+    let cams = timeline::follow(
+        &frames,
+        &[[0.0, 15.0, 4.0, 2.2], [24.0, -25.0, 12.0, 2.2]],
+        16.0 / 9.0,
+    );
+    println!(
+        "{}",
+        timeline::clip("Reach", 24, &frames, &cams, &[0, 9, 24])
+    );
+}
