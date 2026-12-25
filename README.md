@@ -124,4 +124,4 @@ Changing the tool itself? Read [AGENTS.md](AGENTS.md) and run `npm test`.
 
 ## License
 
-[MITNC-1.0](LICENSE). Use it, change it, sell what you make with it. It reserves rights against one named company and its affiliates, so it is source-available rather than OSI open source. You may use any tool or agent you like with it. Pictures you draw are yours.
+[MIT](LICENSE). Use it, change it, sell what you make with it. Pictures you draw are yours.

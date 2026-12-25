@@ -4,7 +4,7 @@
   "description": "A drawing tool for AI agents. Write strokes in code, get paintings, type, concept art and animation.",
   "type": "module",
   "private": true,
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "repository": "github:EduardoFazolo/sketchbook",
   "bin": { "sketchbook": "bin/sketchbook.mjs" },
   "engines": { "node": ">=22.18" },
