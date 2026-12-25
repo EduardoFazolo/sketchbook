@@ -82,7 +82,7 @@ Other agents can read the same text with `sketchbook skill`.
 </tr>
 </table>
 
-Export `film = { fps, seconds, draw(time, phase) }` and every frame is a complete drawing. The chase is one 370-line file with nine shots. The kite is the [starter](examples/kite.ts).
+Export `film = { fps, seconds, draw(time, phase) }` and every frame is a complete drawing. The chase is one 370-line file with eight shots. The kite is the [starter](examples/kite.ts).
 
 ## It does more than paint
 

@@ -50,7 +50,7 @@ sketchbook film kite.ts --from 1 --to 2 --out part.mp4
 export const film = { fps: 24, seconds: 3, draw: (time, phase) => ({ title, width, height, paper, strokes }) };
 ```
 
-Look at the sheet before a full render. Tie random values to an object's index, not to call order, or the paint flickers. `grain` adds still paper texture. Four workers paint at once. See [the kite](../examples/kite.ts), [a seamless loop](../gallery/night-hauler/night-hauler.ts) and [a film with nine shots](../gallery/cyber-chase/cyber-chase.ts).
+Look at the sheet before a full render. Tie random values to an object's index, not to call order, or the paint flickers. `grain` adds still paper texture. Four workers paint at once. See [the kite](../examples/kite.ts), [a seamless loop](../gallery/night-hauler/night-hauler.ts) and [a film with eight shots](../gallery/cyber-chase/cyber-chase.ts).
 
 ## Motion
 
