@@ -88,7 +88,7 @@ Export `film = { fps, seconds, draw(time, phase) }` and every frame is a complet
 
 <table>
 <tr>
-<td width="50%"><a href="gallery/last-candle/study.ts"><img src="gallery/last-candle/last-candle.jpg" alt="Concept art: a giant wax king shelters a village and the last flame"></a><br><b>Concept art.</b> A sampled wax surface decides the color of every stroke.</td>
+<td width="50%"><a href="gallery/last-candle/study.ts"><img src="gallery/last-candle/last-candle.jpg" alt="Concept art: a giant wax king shelters a village and the last flame"></a><br><b>Concept art.</b> Drawn flat in 2D. Every contour and fold is a path placed by hand.</td>
 <td width="50%"><a href="gallery/costermonger/examples.ts"><img src="gallery/costermonger/examples.jpg" alt="Posters and packaging set in an original typeface"></a><br><b>Type.</b> An original display face, <a href="gallery/costermonger/specimen.jpg">Costermonger</a>, drawn letter by letter.</td>
 </tr>
 <tr>
