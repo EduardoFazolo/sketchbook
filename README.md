@@ -103,6 +103,35 @@ Export `film = { fps, seconds, draw(time, phase) }` and every frame is a complet
 
 More in the gallery: [Under the snow](gallery/under-the-snow/under-the-snow.jpg) and [Mall pool](gallery/mall-pool/mall-pool.jpg).
 
+## It designs game HUDs
+
+<p align="center"><a href="gallery/huds/two-funerals/two-funerals.ts"><img src="gallery/huds/two-funerals/two-funerals.jpg" alt="A boss fight in black ink. Pallbearers carry the boss's coffin toward a grave as his health bar" width="900"></a></p>
+
+**Two Funerals.** The boss health bar is his own funeral, walking to an open grave. Yours is a plot of turf that a gravedigger is digging up.
+
+<table>
+<tr>
+<td width="50%"><a href="gallery/huds/the-wren/study.ts"><img src="gallery/huds/the-wren/the-wren.jpg" alt="A submarine cockpit with painted dials and a lost yellow sub inside a whale skeleton"></a><br><b>The Wren.</b> No floating bars. Hull stress is a string across the window that sags as the sea squeezes.</td>
+<td width="50%"><a href="gallery/huds/combo-plank/combo-plank.ts"><img src="gallery/huds/combo-plank/combo-plank.jpg" alt="A skater grinds a red rail while a skateboard loaded with trick stickers tilts below the score"></a><br><b>Combo Plank.</b> Every trick is a sticker on a deck that tips with your balance. Drop an end and it snaps.</td>
+</tr>
+</table>
+
+## It draws icon sets
+
+<table>
+<tr>
+<td width="33%"><a href="gallery/icons/commerce"><img src="gallery/icons/commerce/sheet.jpg" alt="Thirty green app icons, each with one copper dot"></a><br><b>Penny.</b> 30 for shops, payments and everyday apps. <a href="gallery/icons/commerce/svg">SVG</a> and <a href="gallery/icons/commerce/png">PNG</a>.</td>
+<td width="33%"><a href="gallery/icons/rpg"><img src="gallery/icons/rpg/sheet.jpg" alt="Twenty-four inked fantasy items with short histories"></a><br><b>In lieu of coin.</b> 24 for fantasy RPGs: weapons, relics, food and curses. <a href="gallery/icons/rpg/png">PNG</a>.</td>
+<td width="33%"><a href="gallery/icons/future"><img src="gallery/icons/future/sheet.jpg" alt="Thirty green and red interface icons on glazed clay tiles"></a><br><b>Saggar.</b> 30 for futuristic UI, from a fleet built of fired clay. <a href="gallery/icons/future/svg">SVG</a> and <a href="gallery/icons/future/png">PNG</a>.</td>
+</tr>
+</table>
+
+The PNGs are 512 px with a transparent background. To change a set, edit its `icons.ts` and export it again. Your own set works the same way: export `size` and `icons`. Icons made only of fills also come out as SVG.
+
+```sh
+SET=gallery/icons/commerce/icons.ts SIZE=256 OUT=out/icons npx bun host/raster.ts gallery/icons/export.ts
+```
+
 ## What it is made of
 
 - **Bristle brushes** that run out of paint, split and pick up the color underneath. `flat` `round` `filbert` `fan` `bristle` `leaf`
